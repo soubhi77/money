@@ -1,0 +1,1195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Money</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f6f6f4">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Money">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  /* ---- Light: paper ---- */
+  :root{
+    --bg:#f6f6f4; --bg-2:#efefeb; --card:#ffffff; --line:#e3e3df; --line-soft:#eeeeea;
+    --text:#16181c; --muted:#6c7079; --faint:#9aa0a8;
+    --accent:#2f6f4e; --accent-ink:#ffffff; --accent-soft:#e8f1ec;
+    --neg:#b3402f; --neg-soft:#fbeae7;
+    --warn:#a06a12;
+    --radius:14px;
+    --elev:none;
+    --fab-shadow:0 6px 20px rgba(0,0,0,.22);
+    --safe-b:env(safe-area-inset-bottom,0px);
+  }
+  /* ---- Dark: its own design, not an inversion ----
+     deeper, cooler ground; cards lifted by a thin inner highlight;
+     softer mint accent that stays readable on near-black. */
+  :root[data-theme="dark"]{
+    --bg:#0b0d11; --bg-2:#13171d; --card:#161a21; --line:#272e39; --line-soft:#1c222a;
+    --text:#e8ebef; --muted:#98a1ad; --faint:#69727e;
+    --accent:#7ad6a5; --accent-ink:#06180f; --accent-soft:#16261d;
+    --neg:#f0907a; --neg-soft:#2a1a18;
+    --warn:#e0b05c;
+    --radius:16px;
+    --elev:inset 0 1px 0 rgba(255,255,255,.04);
+    --fab-shadow:0 8px 26px rgba(0,0,0,.55);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--text);
+    font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    padding-bottom:calc(68px + var(--safe-b));
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:760px;margin:0 auto;padding:0 14px}
+
+  /* header */
+  header{
+    position:sticky;top:0;z-index:40;background:var(--bg);
+    border-bottom:1px solid var(--line-soft);
+    padding-top:env(safe-area-inset-top,0px);
+  }
+  .hbar{display:flex;align-items:center;gap:10px;height:52px}
+  .hbar h1{font-size:17px;margin:0;font-weight:650;letter-spacing:-.01em;flex:1}
+  .chip{
+    font-size:12px;font-weight:600;border:1px solid var(--line);background:var(--card);
+    color:var(--muted);padding:5px 10px;border-radius:999px;cursor:pointer;white-space:nowrap;
+    display:flex;align-items:center;gap:6px;
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--faint)}
+  .chip.ok .dot{background:var(--accent)} .chip.ok{color:var(--accent)}
+  .chip.busy .dot{background:var(--warn)} .chip.busy{color:var(--warn)}
+  .chip.bad .dot{background:var(--neg)} .chip.bad{color:var(--neg)}
+  .iconbtn{
+    width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:var(--card);
+    color:var(--muted);font-size:16px;display:grid;place-items:center;cursor:pointer;padding:0
+  }
+
+  /* nav */
+  nav{
+    position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--card);
+    border-top:1px solid var(--line);padding-bottom:var(--safe-b);
+    display:grid;grid-template-columns:repeat(5,1fr);
+  }
+  nav button{
+    background:none;border:0;padding:8px 2px 9px;color:var(--faint);font-size:10.5px;font-weight:600;
+    display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;font-family:inherit;
+  }
+  nav button .ic{font-size:17px;line-height:1}
+  nav button.on{color:var(--accent)}
+
+  /* blocks */
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin:12px 0;box-shadow:var(--elev)}
+  .card.pad0{padding:0;overflow:hidden}
+  .sheet{box-shadow:var(--elev)}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:18px 2px 8px;font-weight:650}
+  .muted{color:var(--muted)} .faint{color:var(--faint)}
+  .sm{font-size:13px} .xs{font-size:12px}
+  .num{font-variant-numeric:tabular-nums}
+  .neg{color:var(--neg)} .pos{color:var(--accent)}
+
+  .monthnav{display:flex;align-items:center;gap:8px;margin:12px 0 2px}
+  .monthnav .lbl{flex:1;text-align:center;font-weight:650;font-size:15px}
+  .monthnav button{
+    width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--card);
+    color:var(--text);font-size:16px;cursor:pointer;padding:0
+  }
+
+  .big{font-size:30px;font-weight:680;letter-spacing:-.02em;margin:2px 0 0}
+  .row{display:flex;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid var(--line-soft)}
+  .row:last-child{border-bottom:0}
+  .row .grow{flex:1;min-width:0}
+  .row .t{font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .s{font-size:12px;color:var(--faint);margin-top:1px}
+  .amt{font-weight:620;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .tap{cursor:pointer}
+  .tap:active{background:var(--line-soft)}
+
+  .totrow{display:flex;justify-content:space-between;align-items:baseline;padding:7px 0;font-size:15px}
+  .totrow + .totrow{border-top:1px solid var(--line-soft)}
+
+  .btn{
+    font:inherit;font-weight:600;font-size:14px;border-radius:11px;border:1px solid var(--line);
+    background:var(--card);color:var(--text);padding:11px 14px;cursor:pointer;
+  }
+  .btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+  .btn.danger{color:var(--neg);border-color:var(--line)}
+  .btn.block{width:100%;display:block}
+  .btn:disabled{opacity:.5;cursor:default}
+  .btnrow{display:flex;gap:8px;flex-wrap:wrap}
+
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+  .chips button{
+    font:inherit;font-size:13px;font-weight:600;padding:7px 13px;border-radius:999px;
+    border:1px solid var(--line);background:var(--card);color:var(--muted);cursor:pointer
+  }
+  .chips button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+
+  .check{
+    width:26px;height:26px;border-radius:8px;border:1.5px solid var(--line);background:transparent;
+    display:grid;place-items:center;cursor:pointer;flex:0 0 auto;color:transparent;font-size:14px;font-weight:700;padding:0
+  }
+  .check.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+
+  .bar{height:6px;border-radius:999px;background:var(--line-soft);overflow:hidden;margin-top:9px}
+  .bar i{display:block;height:100%;background:var(--accent)}
+
+  .empty{text-align:center;color:var(--faint);font-size:14px;padding:26px 10px}
+
+  .fab{
+    position:fixed;right:16px;bottom:calc(80px + var(--safe-b));z-index:45;
+    width:54px;height:54px;border-radius:50%;border:0;background:var(--accent);color:var(--accent-ink);
+    font-size:26px;line-height:1;box-shadow:var(--fab-shadow);cursor:pointer
+  }
+
+  /* forms */
+  label.f{display:block;margin:12px 0 0}
+  label.f > span{display:block;font-size:12px;font-weight:650;color:var(--muted);margin-bottom:5px}
+  input,select,textarea{
+    font:inherit;width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);
+    background:var(--bg-2);color:var(--text)
+  }
+  textarea{min-height:64px;resize:vertical}
+  input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .hint{font-size:12px;color:var(--faint);margin-top:6px}
+
+  dialog{
+    border:0;padding:0;background:transparent;max-width:560px;width:calc(100% - 20px);
+    color:var(--text);
+  }
+  dialog::backdrop{background:rgba(0,0,0,.45)}
+  .sheet{
+    background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;
+    max-height:85vh;overflow:auto
+  }
+  .sheet h3{margin:0 0 2px;font-size:17px}
+  .sheet .acts{display:flex;gap:8px;margin-top:18px}
+  .sheet .acts .btn{flex:1}
+
+  .kv{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:5px 0}
+  code{font-size:12.5px;background:var(--bg-2);border:1px solid var(--line);border-radius:6px;padding:1px 5px}
+  .warnbox{background:var(--neg-soft);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap hbar">
+    <h1 id="viewTitle">Overview</h1>
+    <button class="chip" id="syncChip"><span class="dot"></span><span id="syncText">Sync off</span></button>
+    <button class="iconbtn" id="btnSettings" title="Settings">⚙</button>
+  </div>
+</header>
+
+<main class="wrap" id="view"></main>
+
+<button class="fab" id="fab" hidden>+</button>
+
+<nav>
+  <button data-v="overview" class="on"><span class="ic">◎</span>Overview</button>
+  <button data-v="fixed"><span class="ic">▤</span>Fixed</button>
+  <button data-v="expenses"><span class="ic">▾</span>Expenses</button>
+  <button data-v="income"><span class="ic">▴</span>Income</button>
+  <button data-v="invoices"><span class="ic">✉</span>Invoices</button>
+</nav>
+
+<dialog id="dlg"><div class="sheet" id="dlgBody"></div></dialog>
+
+<script>
+"use strict";
+/* ============================================================
+   Money — personal expense & income tracker
+   Single file, vanilla JS. Data: localStorage + optional sync
+   to data.json in a PRIVATE GitHub repo via the Contents API.
+   ============================================================ */
+
+/* ---------- small helpers ---------- */
+const $  = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const EUR = new Intl.NumberFormat('de-DE', { style:'currency', currency:'EUR' });
+const money = n => EUR.format(Number(n) || 0);
+const num = v => { const n = parseFloat(String(v ?? '').replace(/\s/g,'').replace(',', '.')); return isFinite(n) ? n : 0; };
+
+const isoToday   = () => new Date().toLocaleDateString('sv-SE');
+const monthOf    = d => String(d || '').slice(0, 7);
+const thisMonth  = () => monthOf(isoToday());
+const addMonths  = (m, n) => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1 + n, 1).toLocaleDateString('sv-SE').slice(0, 7); };
+const monthLabel = m => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-GB', { month:'long', year:'numeric' }); };
+const monthShort = m => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-GB', { month:'short', year:'numeric' }); };
+const addDays    = (d, n) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('sv-SE'); };
+const weekStart  = d => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x.toLocaleDateString('sv-SE'); };
+const monthStart = d => monthOf(d) + '-01';
+const monthEnd   = d => { const [y, mo] = monthOf(d).split('-').map(Number); return new Date(y, mo, 0).toLocaleDateString('sv-SE'); };
+const dayLabel   = d => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday:'short', day:'2-digit', month:'short' });
+const sum        = (a, f) => a.reduce((t, x) => t + (Number(f ? f(x) : x) || 0), 0);
+
+/* ---------- state ---------- */
+const LS_STATE = 'money.v1';
+const LS_SYNC  = 'money.sync.v1';
+const LS_STASH = 'money.stash.v1';
+
+const DEFAULT_STATE = {
+  version: 1,
+  updatedAt: new Date().toISOString(),
+  fixed: [],          // {id,name,amount,category,note,start,end,createdMonth}
+  fixedPaid: {},       // { "2027-01": { itemId: true } }
+  expenses: [],        // {id,date,amount,category,method,vat,note}
+  income: [],          // {id,date,amount,project,client,invoiceNo,vat,note}
+  invoices: [],        // {id,date,amount,invoiceNo,client,status,location,note}
+  categories: {
+    fixed:   ['Rent','Health insurance','Insurance','Subscription','Installment','Utilities','Phone & internet','Other'],
+    expense: ['Materials','Equipment','Travel','Studio','Food','Personal','Software','Fees','Health','Other']
+  },
+  methods: ['Cash','Card','PayPal','Bank transfer','Other'],
+  settings: { appName:'Money', theme:'system', startMonth:'2027-01' }
+};
+
+function migrate(s) {
+  const out = JSON.parse(JSON.stringify(DEFAULT_STATE));
+  if (s && typeof s === 'object') {
+    for (const k of ['fixed','expenses','income','invoices']) if (Array.isArray(s[k])) out[k] = s[k];
+    if (s.fixedPaid && typeof s.fixedPaid === 'object') out.fixedPaid = s.fixedPaid;
+    if (s.categories) {
+      if (Array.isArray(s.categories.fixed))   out.categories.fixed   = s.categories.fixed;
+      if (Array.isArray(s.categories.expense)) out.categories.expense = s.categories.expense;
+    }
+    if (Array.isArray(s.methods)) out.methods = s.methods;
+    if (s.settings && typeof s.settings === 'object') Object.assign(out.settings, s.settings);
+    if (s.updatedAt) out.updatedAt = s.updatedAt;
+  }
+  out.fixed.forEach(f => { if (!f.createdMonth) f.createdMonth = f.start || thisMonth(); });
+  out.version = 1;
+  return out;
+}
+
+let state = migrate(JSON.parse(localStorage.getItem(LS_STATE) || 'null'));
+let dirty = false;
+
+function saveLocal() { localStorage.setItem(LS_STATE, JSON.stringify(state)); }
+function touch() {
+  state.updatedAt = new Date().toISOString();
+  dirty = true;
+  saveLocal();
+  schedulePush();
+  paintStatus();
+}
+
+/* ---------- derived ---------- */
+const fixedActive = m => state.fixed.filter(f =>
+  m >= (f.start || f.createdMonth) && (!f.end || m <= f.end));
+const isPaid = (m, id) => !!(state.fixedPaid[m] && state.fixedPaid[m][id]);
+const fixedTotal = m => sum(fixedActive(m), f => f.amount);
+const fixedPaidTotal = m => sum(fixedActive(m).filter(f => isPaid(m, f.id)), f => f.amount);
+const inRange = (d, a, b) => d >= a && d <= b;
+const expensesIn = (a, b) => state.expenses.filter(e => inRange(e.date, a, b));
+const incomeIn   = (a, b) => state.income.filter(e => inRange(e.date, a, b));
+const vatPart    = e => (e.vat ? num(e.amount) - num(e.amount) / (1 + e.vat / 100) : 0);
+
+function fixedMonthRange() {
+  if (!state.fixed.length) return [clampM(thisMonth())];
+  let min = '9999-99', max = clampM(thisMonth());
+  const cap = addMonths(thisMonth(), 24);   // never list more than 2 years ahead
+  state.fixed.forEach(f => {
+    const s = f.start || f.createdMonth;
+    if (s < min) min = s;
+    if (s > max) max = s;
+    // show one month past an installment's end, so the drop is visible
+    if (f.end) { const after = addMonths(f.end, 1); if (after > max) max = after < cap ? after : cap; }
+  });
+  Object.keys(state.fixedPaid).forEach(k => { if (k < min) min = k; });
+  if (min < START()) min = START();
+  if (min > max) min = max;
+  const out = [];
+  for (let m = min; m <= max; m = addMonths(m, 1)) out.push(m);
+  return out;
+}
+
+/* ---------- ui state ---------- */
+/* The app starts at its start month (January 2027 by default): nothing
+   before it is shown, so the first month is a whole month. */
+const START   = () => (state.settings && state.settings.startMonth) || '2027-01';
+const clampM  = m => m < START() ? START() : m;
+const clampD  = d => d < START() + '-01' ? START() + '-01' : d;
+
+let view   = 'overview';
+let ovMonth = clampM(thisMonth());
+let fxMonth = clampM(thisMonth());
+let inMonth = clampM(thisMonth());
+let period = { unit:'month', anchor: clampD(isoToday()) };
+let expFilter = { category:'', method:'' };
+let invFilter = 'all';
+
+function periodRange() {
+  const a = period.anchor;
+  if (period.unit === 'day')  return [a, a];
+  if (period.unit === 'week') { const s = weekStart(a); return [s, addDays(s, 6)]; }
+  return [monthStart(a), monthEnd(a)];
+}
+function periodLabel() {
+  const [a, b] = periodRange();
+  if (period.unit === 'day')  return dayLabel(a);
+  if (period.unit === 'week') return dayLabel(a) + ' – ' + dayLabel(b);
+  return monthLabel(monthOf(a));
+}
+function periodShift(n) {
+  if (period.unit === 'day')  period.anchor = addDays(period.anchor, n);
+  else if (period.unit === 'week') period.anchor = addDays(period.anchor, 7 * n);
+  else period.anchor = addMonths(monthOf(period.anchor), n) + '-01';
+  period.anchor = clampD(period.anchor);
+}
+
+/* ============================================================
+   RENDER
+   ============================================================ */
+const TITLES = { overview:'Overview', fixed:'Fixed costs', expenses:'Expenses', income:'Income', invoices:'Invoices' };
+
+const appName = () => (state.settings && state.settings.appName) || 'Money';
+const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
+
+function applyTheme() {
+  const pref = (state.settings && state.settings.theme) || 'system';
+  const dark = pref === 'dark' || (pref === 'system' && mqDark.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', dark ? '#0b0d11' : '#f6f6f4');
+}
+mqDark.addEventListener('change', () => { if (((state.settings || {}).theme || 'system') === 'system') applyTheme(); });
+
+function render() {
+  applyTheme();
+  document.title = appName();
+  $('#viewTitle').innerHTML = esc(appName()) +
+    ' <span class="faint" style="font-weight:500">· ' + TITLES[view] + '</span>';
+  $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === view));
+  $('#fab').hidden = (view === 'overview');
+  const el = $('#view');
+  if (view === 'overview') el.innerHTML = viewOverview();
+  if (view === 'fixed')    el.innerHTML = viewFixed();
+  if (view === 'expenses') el.innerHTML = viewExpenses();
+  if (view === 'income')   el.innerHTML = viewIncome();
+  if (view === 'invoices') el.innerHTML = viewInvoices();
+  paintStatus();
+}
+
+function monthNav(id, label) {
+  return `<div class="monthnav">
+    <button data-nav="${id}" data-d="-1">‹</button>
+    <div class="lbl">${esc(label)}</div>
+    <button data-nav="${id}" data-d="1">›</button>
+  </div>`;
+}
+
+/* ---------- overview ---------- */
+function viewOverview() {
+  const m = ovMonth, pm = addMonths(m, -1);
+  const a = m + '-01', b = monthEnd(a);
+  const inc = sum(incomeIn(a, b), x => x.amount);
+  const fix = fixedTotal(m);
+  const varx = sum(expensesIn(a, b), x => x.amount);
+  const left = inc - fix - varx;
+
+  const pa = pm + '-01', pb = monthEnd(pa);
+  const pinc = sum(incomeIn(pa, pb), x => x.amount);
+  const pleft = pinc - fixedTotal(pm) - sum(expensesIn(pa, pb), x => x.amount);
+  const delta = left - pleft;
+
+  const paid = fixedPaidTotal(m);
+  const items = fixedActive(m);
+  const paidCount = items.filter(f => isPaid(m, f.id)).length;
+  const pct = fix > 0 ? Math.round(paid / fix * 100) : 0;
+
+  const outstanding = sum(state.invoices.filter(i => i.status === 'outstanding'), i => i.amount);
+
+  const today = isoToday();
+  const wk = weekStart(today);
+  const todaySum = sum(expensesIn(today, today), x => x.amount);
+  const weekSum  = sum(expensesIn(wk, addDays(wk, 6)), x => x.amount);
+
+  return `
+  ${monthNav('ov', monthLabel(m))}
+
+  <div class="card">
+    <div class="sm muted">Left this month</div>
+    <div class="big num ${left < 0 ? 'neg' : ''}">${money(left)}</div>
+    <div class="xs faint" style="margin-top:4px">
+      ${monthShort(pm)}: ${money(pleft)} &nbsp;·&nbsp;
+      <span class="${delta < 0 ? 'neg' : 'pos'}">${delta >= 0 ? '+' : ''}${money(delta)}</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="totrow"><span>Income</span><b class="num pos">${money(inc)}</b></div>
+    <div class="totrow"><span>Fixed costs</span><b class="num">${fix ? '−' : ''}${money(fix)}</b></div>
+    <div class="totrow"><span>Variable expenses</span><b class="num">${varx ? '−' : ''}${money(varx)}</b></div>
+    <div class="totrow"><span><b>Left</b></span><b class="num ${left < 0 ? 'neg' : ''}">${money(left)}</b></div>
+  </div>
+
+  <h2>Fixed costs paid</h2>
+  <div class="card">
+    <div class="totrow" style="padding-top:0">
+      <span>${paidCount} of ${items.length} items</span>
+      <b class="num">${money(paid)} / ${money(fix)}</b>
+    </div>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    ${fix - paid > 0 ? `<div class="xs faint" style="margin-top:8px">Still to pay: ${money(fix - paid)}</div>` : ''}
+  </div>
+
+  ${isoToday() < START() + '-01' ? '' : `<h2>Spending right now</h2>
+  <div class="card pad0">
+    <div class="row tap" data-go="expenses" data-unit="day"><div class="grow"><div class="t">Today</div><div class="s">${dayLabel(today)}</div></div><div class="amt num">${money(todaySum)}</div></div>
+    <div class="row tap" data-go="expenses" data-unit="week"><div class="grow"><div class="t">This week</div><div class="s">Mon – Sun</div></div><div class="amt num">${money(weekSum)}</div></div>
+    <div class="row tap" data-go="expenses" data-unit="month"><div class="grow"><div class="t">This month</div><div class="s">${monthShort(thisMonth())}</div></div><div class="amt num">${money(sum(expensesIn(monthStart(today), monthEnd(today)), x => x.amount))}</div></div>
+  </div>`}
+
+  ${outstanding > 0 ? `<h2>Open invoices</h2>
+  <div class="card pad0">
+    <div class="row tap" data-go="invoices"><div class="grow"><div class="t">Outstanding</div><div class="s">${state.invoices.filter(i => i.status === 'outstanding').length} invoice(s)</div></div><div class="amt num">${money(outstanding)}</div></div>
+  </div>` : ''}
+  `;
+}
+
+/* ---------- fixed ---------- */
+function viewFixed() {
+  const m = fxMonth;
+  const items = fixedActive(m).slice().sort((x, y) => (y.amount || 0) - (x.amount || 0));
+  const tot = fixedTotal(m), paid = fixedPaidTotal(m);
+
+  const rows = items.map(f => `
+    <div class="row">
+      <button class="check ${isPaid(m, f.id) ? 'on' : ''}" data-paid="${f.id}" title="Mark as paid">✓</button>
+      <div class="grow tap" data-editfixed="${f.id}">
+        <div class="t">${esc(f.name)}</div>
+        <div class="s">${esc(f.category || '—')}${f.end ? ' · ends ' + monthShort(f.end) : ''}${f.start ? ' · from ' + monthShort(f.start) : ''}</div>
+      </div>
+      <div class="amt num tap" data-editfixed="${f.id}">${money(f.amount)}</div>
+    </div>`).join('');
+
+  return `
+  ${monthNav('fx', monthLabel(m))}
+
+  <div class="card">
+    <div class="sm muted">Total fixed costs</div>
+    <div class="big num">${money(tot)}</div>
+    <div class="xs faint" style="margin-top:4px">Paid ${money(paid)} · Open ${money(tot - paid)}</div>
+    <div class="bar"><i style="width:${tot > 0 ? Math.round(paid / tot * 100) : 0}%"></i></div>
+  </div>
+
+  <div class="card pad0">${rows || '<div class="empty">No fixed costs in this month.<br>Tap + to add rent, insurance, subscriptions…</div>'}</div>
+
+  <div class="btnrow" style="margin:12px 0 22px">
+    <button class="btn" id="btnHistory">Monthly history</button>
+    <button class="btn" id="btnCopyPaid">Clear all ✓ of this month</button>
+  </div>
+  `;
+}
+
+/* ---------- expenses ---------- */
+function viewExpenses() {
+  const [a, b] = periodRange();
+  let list = expensesIn(a, b);
+  if (expFilter.category) list = list.filter(e => e.category === expFilter.category);
+  if (expFilter.method)   list = list.filter(e => e.method === expFilter.method);
+  list = list.slice().sort((x, y) => (y.date + y.id).localeCompare(x.date + x.id));
+
+  const tot = sum(list, x => x.amount);
+  const vat = sum(list, vatPart);
+
+  // group by day
+  let html = '', last = '';
+  for (const e of list) {
+    if (e.date !== last) {
+      last = e.date;
+      const dayTot = sum(list.filter(x => x.date === e.date), x => x.amount);
+      html += `<div class="row" style="background:var(--bg-2)"><div class="grow xs" style="font-weight:700;color:var(--muted)">${dayLabel(e.date)}</div><div class="xs num" style="font-weight:700;color:var(--muted)">${money(dayTot)}</div></div>`;
+    }
+    html += `<div class="row tap" data-editexp="${e.id}">
+      <div class="grow"><div class="t">${esc(e.category || 'Expense')}${e.note ? ' · <span class="faint" style="font-weight:400">' + esc(e.note) + '</span>' : ''}</div>
+      <div class="s">${esc(e.method || '—')}${e.vat ? ' · VAT ' + e.vat + '% (' + money(vatPart(e)) + ')' : ''}</div></div>
+      <div class="amt num">${money(e.amount)}</div></div>`;
+  }
+
+  const cats = state.categories.expense;
+  return `
+  <div class="chips">
+    ${['day','week','month'].map(u => `<button data-unit="${u}" class="${period.unit === u ? 'on' : ''}">${u === 'day' ? 'Today' : u === 'week' ? 'This week' : 'This month'}</button>`).join('')}
+  </div>
+  ${monthNav('pd', periodLabel())}
+
+  <div class="card">
+    <div class="sm muted">Spent · ${esc(period.unit === 'day' ? 'day' : period.unit === 'week' ? 'week (Mon–Sun)' : 'month')}</div>
+    <div class="big num">${money(tot)}</div>
+    <div class="xs faint" style="margin-top:4px">${list.length} entr${list.length === 1 ? 'y' : 'ies'}${vat > 0 ? ' · VAT included ' + money(vat) : ''}</div>
+  </div>
+
+  <div class="two" style="margin:10px 0">
+    <select id="fCat"><option value="">All categories</option>${cats.map(c => `<option ${expFilter.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+    <select id="fMet"><option value="">All payment types</option>${state.methods.map(c => `<option ${expFilter.method === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+  </div>
+
+  <div class="card pad0">${html || '<div class="empty">Nothing recorded in this period.</div>'}</div>
+  <div style="height:22px"></div>
+  `;
+}
+
+/* ---------- income ---------- */
+function viewIncome() {
+  const m = inMonth, a = m + '-01', b = monthEnd(a);
+  const list = incomeIn(a, b).slice().sort((x, y) => (y.date + y.id).localeCompare(x.date + x.id));
+  const tot = sum(list, x => x.amount);
+  const vat = sum(list, vatPart);
+  const year = state.income.filter(x => x.date.slice(0, 4) === m.slice(0, 4));
+
+  const rows = list.map(i => `
+    <div class="row tap" data-editinc="${i.id}">
+      <div class="grow">
+        <div class="t">${esc(i.project || 'Income')}</div>
+        <div class="s">${dayLabel(i.date)}${i.client ? ' · ' + esc(i.client) : ''}${i.invoiceNo ? ' · #' + esc(i.invoiceNo) : ''}</div>
+      </div>
+      <div class="amt num pos">${money(i.amount)}</div>
+    </div>`).join('');
+
+  return `
+  ${monthNav('in', monthLabel(m))}
+  <div class="card">
+    <div class="sm muted">Income received</div>
+    <div class="big num pos">${money(tot)}</div>
+    <div class="xs faint" style="margin-top:4px">${list.length} entr${list.length === 1 ? 'y' : 'ies'}${vat > 0 ? ' · VAT included ' + money(vat) : ''} · ${m.slice(0, 4)} total ${money(sum(year, x => x.amount))}</div>
+  </div>
+  <div class="card pad0">${rows || '<div class="empty">No income recorded in this month.</div>'}</div>
+  <div style="height:22px"></div>
+  `;
+}
+
+/* ---------- invoices ---------- */
+function viewInvoices() {
+  let list = state.invoices.slice();
+  if (invFilter !== 'all') list = list.filter(i => i.status === invFilter);
+  list.sort((x, y) => (y.date + y.id).localeCompare(x.date + x.id));
+
+  const out = state.invoices.filter(i => i.status === 'outstanding');
+  const rows = list.map(i => `
+    <div class="row">
+      <button class="check ${i.status === 'received' ? 'on' : ''}" data-invpaid="${i.id}" title="Mark as received">✓</button>
+      <div class="grow tap" data-editinv="${i.id}">
+        <div class="t">#${esc(i.invoiceNo || '—')} · ${esc(i.client || '—')}</div>
+        <div class="s">${dayLabel(i.date)}${i.location ? ' · ' + esc(i.location) : ''} · ${i.status === 'received' ? 'Received' : 'Outstanding'}</div>
+      </div>
+      <div class="amt num tap ${i.status === 'received' ? 'pos' : ''}" data-editinv="${i.id}">${money(i.amount)}</div>
+    </div>`).join('');
+
+  return `
+  <div class="card">
+    <div class="sm muted">Outstanding (Honorarabrechnungen)</div>
+    <div class="big num">${money(sum(out, i => i.amount))}</div>
+    <div class="xs faint" style="margin-top:4px">${out.length} open invoice(s) of ${state.invoices.length}</div>
+  </div>
+  <div class="chips">
+    ${[['all','All'],['outstanding','Outstanding'],['received','Received']].map(([k, l]) => `<button data-inv="${k}" class="${invFilter === k ? 'on' : ''}">${l}</button>`).join('')}
+  </div>
+  <div class="card pad0">${rows || '<div class="empty">No invoices yet.</div>'}</div>
+  <div style="height:22px"></div>
+  `;
+}
+
+/* ============================================================
+   DIALOGS
+   ============================================================ */
+const dlg = $('#dlg'), dlgBody = $('#dlgBody');
+function openSheet(html) { dlgBody.innerHTML = html; if (!dlg.open) dlg.showModal(); }
+function closeSheet() { if (dlg.open) dlg.close(); }
+dlg.addEventListener('click', e => { if (e.target === dlg) closeSheet(); });
+
+const optList = (arr, sel) => arr.map(c => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
+const vatSel = v => `<select name="vat"><option value="0" ${!v ? 'selected' : ''}>No VAT</option><option value="7" ${v == 7 ? 'selected' : ''}>7 %</option><option value="19" ${v == 19 ? 'selected' : ''}>19 %</option></select>`;
+
+/* --- fixed cost --- */
+function sheetFixed(id) {
+  const f = state.fixed.find(x => x.id === id) || { amount:'', category:state.categories.fixed[0] };
+  openSheet(`
+    <h3>${id ? 'Edit fixed cost' : 'New fixed cost'}</h3>
+    <div class="sm faint">Rent, insurance, subscriptions, installments…</div>
+    <form id="frm">
+      <label class="f"><span>Name</span><input name="name" value="${esc(f.name || '')}" required placeholder="Rent"></label>
+      <div class="two">
+        <label class="f"><span>Amount per month (€)</span><input name="amount" inputmode="decimal" value="${f.amount || ''}" required placeholder="800"></label>
+        <label class="f"><span>Category</span><select name="category">${optList(state.categories.fixed, f.category)}</select></label>
+      </div>
+      <div class="two">
+        <label class="f"><span>Starts (optional)</span><input type="month" name="start" value="${f.start || ''}"></label>
+        <label class="f"><span>Ends (optional)</span><input type="month" name="end" value="${f.end || ''}"></label>
+      </div>
+      <div class="hint">Leave both empty and the item simply stays in every month until you change it. Use them for installments with a fixed end.</div>
+      <label class="f"><span>Note (optional)</span><input name="note" value="${esc(f.note || '')}"></label>
+      <div class="acts">
+        ${id ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}
+        <button type="button" class="btn" id="cancel">Cancel</button>
+        <button class="btn pri">Save</button>
+      </div>
+    </form>`);
+
+  $('#cancel').onclick = closeSheet;
+  if (id) $('#del').onclick = () => {
+    if (!confirm('Delete "' + f.name + '" from every month?\n\nTo keep the history instead, set an end month.')) return;
+    state.fixed = state.fixed.filter(x => x.id !== id);
+    Object.values(state.fixedPaid).forEach(o => delete o[id]);
+    touch(); closeSheet(); render();
+  };
+
+  $('#frm').onsubmit = ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target));
+    const amount = num(d.amount);
+    const patch = { name:d.name.trim(), amount, category:d.category, note:d.note.trim(), start:d.start || null, end:d.end || null };
+
+    if (!id) {
+      state.fixed.push({ id:uid(), createdMonth: patch.start || fxMonth, ...patch });
+      touch(); closeSheet(); render(); return;
+    }
+    const changedAmount = amount !== num(f.amount);
+    const startedEarlier = (f.start || f.createdMonth) < fxMonth;
+    if (changedAmount && startedEarlier) { askAmountChange(f, patch); return; }
+    Object.assign(f, patch);
+    touch(); closeSheet(); render();
+  };
+}
+
+function askAmountChange(f, patch) {
+  openSheet(`
+    <h3>Amount changed</h3>
+    <div class="sm muted" style="margin-top:6px">
+      <b>${esc(f.name)}</b>: ${money(f.amount)} → ${money(patch.amount)}
+    </div>
+    <div class="card" style="margin-top:14px">
+      <div class="sm">How should the past months look?</div>
+    </div>
+    <div class="btnrow" style="flex-direction:column">
+      <button class="btn pri block" id="fromNow">New amount from ${monthShort(fxMonth)} onward<br><span class="xs" style="font-weight:400;opacity:.85">Earlier months keep ${money(f.amount)} — use this when the price really changed</span></button>
+      <button class="btn block" id="everywhere">Correct it everywhere<br><span class="xs faint" style="font-weight:400">Use this when the old amount was a typo</span></button>
+      <button class="btn block" id="cancel2">Cancel</button>
+    </div>`);
+  $('#cancel2').onclick = closeSheet;
+  $('#everywhere').onclick = () => { Object.assign(f, patch); touch(); closeSheet(); render(); };
+  $('#fromNow').onclick = () => {
+    const prev = addMonths(fxMonth, -1);
+    const old = { ...f, end: f.end && f.end < prev ? f.end : prev };
+    const next = { ...f, ...patch, id: uid(), start: fxMonth, createdMonth: fxMonth, end: patch.end || f.end || null };
+    Object.assign(f, old);
+    state.fixed.push(next);
+    touch(); closeSheet(); render();
+  };
+}
+
+/* --- expense --- */
+function sheetExpense(id) {
+  const e = state.expenses.find(x => x.id === id) || { date: periodRange()[0] > isoToday() || periodRange()[1] < isoToday() ? periodRange()[0] : isoToday(), category: state.categories.expense[0], method: state.methods[0], vat: 0 };
+  openSheet(`
+    <h3>${id ? 'Edit expense' : 'New expense'}</h3>
+    <form id="frm">
+      <div class="two">
+        <label class="f"><span>Amount (€)</span><input name="amount" inputmode="decimal" value="${e.amount || ''}" required placeholder="24,90" autofocus></label>
+        <label class="f"><span>Date</span><input type="date" name="date" value="${e.date}" required></label>
+      </div>
+      <div class="two">
+        <label class="f"><span>Category</span><select name="category">${optList(state.categories.expense, e.category)}</select></label>
+        <label class="f"><span>Paid with</span><select name="method">${optList(state.methods, e.method)}</select></label>
+      </div>
+      <label class="f"><span>VAT on the receipt (optional)</span>${vatSel(e.vat)}</label>
+      <label class="f"><span>Note (optional)</span><input name="note" value="${esc(e.note || '')}" placeholder="Canvas, art shop"></label>
+      <div class="acts">
+        ${id ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}
+        <button type="button" class="btn" id="cancel">Cancel</button>
+        <button class="btn pri">Save</button>
+      </div>
+    </form>`);
+  $('#cancel').onclick = closeSheet;
+  if (id) $('#del').onclick = () => { state.expenses = state.expenses.filter(x => x.id !== id); touch(); closeSheet(); render(); };
+  $('#frm').onsubmit = ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target));
+    const rec = { date:d.date, amount:num(d.amount), category:d.category, method:d.method, vat:Number(d.vat) || 0, note:d.note.trim() };
+    if (id) Object.assign(e, rec); else state.expenses.push({ id:uid(), ...rec });
+    touch(); closeSheet(); render();
+  };
+}
+
+/* --- income --- */
+function sheetIncome(id) {
+  const i = state.income.find(x => x.id === id) || { date: isoToday(), vat: 0 };
+  openSheet(`
+    <h3>${id ? 'Edit income' : 'New income'}</h3>
+    <div class="sm faint">Money that actually arrived in your account.</div>
+    <form id="frm">
+      <div class="two">
+        <label class="f"><span>Amount (€)</span><input name="amount" inputmode="decimal" value="${i.amount || ''}" required autofocus></label>
+        <label class="f"><span>Date received</span><input type="date" name="date" value="${i.date}" required></label>
+      </div>
+      <label class="f"><span>Project</span><input name="project" value="${esc(i.project || '')}" placeholder="Mural, Kunstverein"></label>
+      <div class="two">
+        <label class="f"><span>Client</span><input name="client" value="${esc(i.client || '')}"></label>
+        <label class="f"><span>Invoice no.</span><input name="invoiceNo" value="${esc(i.invoiceNo || '')}" placeholder="2027-004"></label>
+      </div>
+      <label class="f"><span>VAT on the invoice (optional)</span>${vatSel(i.vat)}</label>
+      <label class="f"><span>Note (optional)</span><input name="note" value="${esc(i.note || '')}"></label>
+      <div class="acts">
+        ${id ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}
+        <button type="button" class="btn" id="cancel">Cancel</button>
+        <button class="btn pri">Save</button>
+      </div>
+    </form>`);
+  $('#cancel').onclick = closeSheet;
+  if (id) $('#del').onclick = () => { state.income = state.income.filter(x => x.id !== id); touch(); closeSheet(); render(); };
+  $('#frm').onsubmit = ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target));
+    const rec = { date:d.date, amount:num(d.amount), project:d.project.trim(), client:d.client.trim(), invoiceNo:d.invoiceNo.trim(), vat:Number(d.vat) || 0, note:d.note.trim() };
+    if (id) Object.assign(i, rec); else state.income.push({ id:uid(), ...rec });
+    touch(); closeSheet(); render();
+  };
+}
+
+/* --- invoice --- */
+function sheetInvoice(id) {
+  const v = state.invoices.find(x => x.id === id) || { date: isoToday(), status:'outstanding' };
+  openSheet(`
+    <h3>${id ? 'Edit invoice' : 'New invoice'}</h3>
+    <div class="sm faint">Honorarabrechnungen — invoices you sent out.</div>
+    <form id="frm">
+      <div class="two">
+        <label class="f"><span>Amount (€)</span><input name="amount" inputmode="decimal" value="${v.amount || ''}" required autofocus></label>
+        <label class="f"><span>Invoice date</span><input type="date" name="date" value="${v.date}" required></label>
+      </div>
+      <div class="two">
+        <label class="f"><span>Invoice no.</span><input name="invoiceNo" value="${esc(v.invoiceNo || '')}" placeholder="2027-004"></label>
+        <label class="f"><span>Status</span><select name="status">
+          <option value="outstanding" ${v.status === 'outstanding' ? 'selected' : ''}>Outstanding</option>
+          <option value="received" ${v.status === 'received' ? 'selected' : ''}>Received</option>
+        </select></label>
+      </div>
+      <label class="f"><span>Client</span><input name="client" value="${esc(v.client || '')}"></label>
+      <label class="f"><span>Where the invoice is kept</span><input name="location" value="${esc(v.location || '')}" placeholder="iCloud / Invoices 2027 / 004.pdf"></label>
+      <label class="f"><span>Note (optional)</span><input name="note" value="${esc(v.note || '')}"></label>
+      <div class="acts">
+        ${id ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}
+        <button type="button" class="btn" id="cancel">Cancel</button>
+        <button class="btn pri">Save</button>
+      </div>
+    </form>`);
+  $('#cancel').onclick = closeSheet;
+  if (id) $('#del').onclick = () => { state.invoices = state.invoices.filter(x => x.id !== id); touch(); closeSheet(); render(); };
+  $('#frm').onsubmit = ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target));
+    const rec = { date:d.date, amount:num(d.amount), invoiceNo:d.invoiceNo.trim(), client:d.client.trim(), status:d.status, location:d.location.trim(), note:d.note.trim() };
+    if (id) Object.assign(v, rec); else state.invoices.push({ id:uid(), ...rec });
+    touch(); closeSheet(); render();
+  };
+}
+
+/* --- fixed monthly history --- */
+function sheetHistory() {
+  const months = fixedMonthRange().slice().reverse();
+  const rows = months.map(m => {
+    const t = fixedTotal(m), p = fixedPaidTotal(m), n = fixedActive(m).length;
+    return `<div class="row"><div class="grow"><div class="t">${monthLabel(m)}</div><div class="s">${n} item(s) · paid ${money(p)}</div></div><div class="amt num">${money(t)}</div></div>`;
+  }).join('');
+  openSheet(`
+    <h3>Fixed costs per month</h3>
+    <div class="sm faint">Calculated from the start/end month of each item.</div>
+    <div class="card pad0" style="margin-top:12px">${rows}</div>
+    <div class="acts"><button class="btn" id="cancel">Close</button><button class="btn pri" id="csv">Export CSV</button></div>`);
+  $('#cancel').onclick = closeSheet;
+  $('#csv').onclick = () => exportFixedCsv();
+}
+
+/* ============================================================
+   SETTINGS
+   ============================================================ */
+function sheetSettings() {
+  const s = sync;
+  openSheet(`
+    <h3>Settings</h3>
+
+    <h2 style="margin-top:16px">Sync</h2>
+    <div class="card" style="margin-top:0">
+      <div class="kv"><span class="muted">Status</span><b>${statusText()}</b></div>
+      <div class="kv"><span class="muted">Data repository</span><b>${s.repo ? esc(s.repo) : '—'}</b></div>
+      <div class="kv"><span class="muted">Last change</span><b>${state.updatedAt ? new Date(state.updatedAt).toLocaleString('en-GB') : '—'}</b></div>
+    </div>
+    <form id="frmSync">
+      <label class="f"><span>Private data repository (owner/repo)</span><input name="repo" value="${esc(s.repo || '')}" placeholder="yourname/money-data" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      <label class="f"><span>Fine-grained token (Contents: read &amp; write)</span><input name="token" type="password" value="${s.token ? '••••••••••••' : ''}" placeholder="github_pat_…" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      <div class="hint">The token is stored only in this device's browser and is sent only to api.github.com. The app refuses to sync to a public repository.</div>
+      <div class="btnrow" style="margin-top:12px">
+        <button class="btn pri" type="submit">${s.repo ? 'Reconnect' : 'Connect'}</button>
+        <button class="btn" type="button" id="syncNow" ${s.repo ? '' : 'disabled'}>Sync now</button>
+        ${s.repo ? '<button class="btn danger" type="button" id="disc">Disconnect</button>' : ''}
+      </div>
+    </form>
+    ${localStorage.getItem(LS_STASH) ? `<div class="warnbox" style="margin-top:12px">A replaced version was kept as a backup. <button class="btn" id="restore" style="margin-top:8px">Restore stash</button></div>` : ''}
+
+    <h2>Appearance</h2>
+    <label class="f"><span>App name</span><input id="appName" value="${esc(appName())}" maxlength="28" placeholder="Money"></label>
+    <div class="hint">Shown in the header and the browser tab. To change the label under the Home Screen icon as well, edit <code>name</code> and <code>short_name</code> in manifest.webmanifest, then add the app to the Home Screen again.</div>
+    <label class="f"><span>Colours</span></label>
+    <div class="chips" style="margin-top:0">
+      ${[['light','Light'],['dark','Dark'],['system','System']].map(([k, l]) => `<button data-theme-set="${k}" class="${(state.settings.theme || 'system') === k ? 'on' : ''}">${l}</button>`).join('')}
+    </div>
+    <label class="f"><span>Start month</span><input type="month" id="startMonth" value="${esc(state.settings.startMonth || '2027-01')}"></label>
+    <div class="hint">The app never shows months before this one, so your first month is a whole month.</div>
+    <button class="btn pri block" id="saveLook" style="margin-top:12px">Save name &amp; start month</button>
+
+    <h2>Export</h2>
+    <div class="btnrow">
+      <button class="btn" data-csv="expenses">Expenses CSV</button>
+      <button class="btn" data-csv="income">Income CSV</button>
+      <button class="btn" data-csv="invoices">Invoices CSV</button>
+      <button class="btn" data-csv="fixed">Fixed costs CSV</button>
+    </div>
+    <div class="btnrow" style="margin-top:8px">
+      <button class="btn" id="expJson">Full JSON backup</button>
+      <button class="btn" id="impJson">Import JSON</button>
+    </div>
+    <input type="file" id="file" accept="application/json" hidden>
+
+    <h2>Categories</h2>
+    <label class="f"><span>Fixed cost categories (one per line)</span><textarea id="catFixed">${esc(state.categories.fixed.join('\n'))}</textarea></label>
+    <label class="f"><span>Expense categories (one per line)</span><textarea id="catExp">${esc(state.categories.expense.join('\n'))}</textarea></label>
+    <label class="f"><span>Payment types (one per line)</span><textarea id="catMet">${esc(state.methods.join('\n'))}</textarea></label>
+    <button class="btn pri block" id="saveCats" style="margin-top:12px">Save lists</button>
+
+    <div class="acts"><button class="btn block" id="cancel">Close</button></div>
+  `);
+
+  $('#cancel').onclick = closeSheet;
+  $('#syncNow').onclick = () => syncRound('manual');
+  const disc = $('#disc'); if (disc) disc.onclick = () => {
+    if (!confirm('Disconnect sync on this device? Your data stays on this device and in the repository.')) return;
+    sync = { repo:'', token:'', lastSha:null }; saveSync(); closeSheet(); paintStatus();
+  };
+  const rst = $('#restore'); if (rst) rst.onclick = () => {
+    if (!confirm('Replace the data on this device with the stashed backup?')) return;
+    state = migrate(JSON.parse(localStorage.getItem(LS_STASH))); touch(); closeSheet(); render();
+  };
+  $('#frmSync').onsubmit = ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target));
+    const token = d.token.includes('•') ? sync.token : d.token.trim();
+    connect(d.repo.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, ''), token);
+  };
+  $$('[data-theme-set]').forEach(b => b.onclick = () => {
+    state.settings.theme = b.dataset.themeSet;
+    $$('[data-theme-set]').forEach(x => x.classList.toggle('on', x === b));
+    applyTheme(); touch();
+  });
+  $('#saveLook').onclick = () => {
+    const n = $('#appName').value.trim();
+    const sm = $('#startMonth').value;
+    state.settings.appName = n || 'Money';
+    if (/^\d{4}-\d{2}$/.test(sm)) {
+      state.settings.startMonth = sm;
+      ovMonth = clampM(ovMonth); fxMonth = clampM(fxMonth); inMonth = clampM(inMonth);
+      period.anchor = clampD(period.anchor);
+    }
+    touch(); closeSheet(); render();
+  };
+  $$('[data-csv]').forEach(b => b.onclick = () => exportCsv(b.dataset.csv));
+  $('#expJson').onclick = () => download('money-backup-' + isoToday() + '.json', JSON.stringify(state, null, 2), 'application/json');
+  $('#impJson').onclick = () => $('#file').click();
+  $('#file').onchange = async ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    try {
+      const incoming = migrate(JSON.parse(await f.text()));
+      if (!confirm('Replace all data on this device with the contents of this file?')) return;
+      state = incoming; touch(); closeSheet(); render();
+    } catch (err) { alert('Could not read that file: ' + err.message); }
+  };
+  $('#saveCats').onclick = () => {
+    const parse = v => v.split('\n').map(x => x.trim()).filter(Boolean);
+    state.categories.fixed   = parse($('#catFixed').value);
+    state.categories.expense = parse($('#catExp').value);
+    state.methods            = parse($('#catMet').value);
+    touch(); closeSheet(); render();
+  };
+}
+
+/* ============================================================
+   EXPORT
+   ============================================================ */
+function csvEscape(v) { const s = String(v ?? ''); return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+function toCsv(headers, rows) {
+  return '﻿' + [headers, ...rows].map(r => r.map(csvEscape).join(';')).join('\r\n');
+}
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type: type || 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a'); a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+const net = e => e.vat ? num(e.amount) / (1 + e.vat / 100) : num(e.amount);
+
+function exportCsv(kind) {
+  if (kind === 'expenses') {
+    download('expenses.csv', toCsv(
+      ['Date','Month','Category','Paid with','Gross','VAT %','VAT','Net','Note'],
+      state.expenses.slice().sort((a, b) => a.date.localeCompare(b.date)).map(e =>
+        [e.date, monthOf(e.date), e.category, e.method, e.amount, e.vat || 0, vatPart(e).toFixed(2), net(e).toFixed(2), e.note])));
+  }
+  if (kind === 'income') {
+    download('income.csv', toCsv(
+      ['Date','Month','Project','Client','Invoice no','Gross','VAT %','VAT','Net','Note'],
+      state.income.slice().sort((a, b) => a.date.localeCompare(b.date)).map(i =>
+        [i.date, monthOf(i.date), i.project, i.client, i.invoiceNo, i.amount, i.vat || 0, vatPart(i).toFixed(2), net(i).toFixed(2), i.note])));
+  }
+  if (kind === 'invoices') {
+    download('invoices.csv', toCsv(
+      ['Invoice date','Invoice no','Client','Amount','Status','Location','Note'],
+      state.invoices.slice().sort((a, b) => a.date.localeCompare(b.date)).map(i =>
+        [i.date, i.invoiceNo, i.client, i.amount, i.status, i.location, i.note])));
+  }
+  if (kind === 'fixed') exportFixedCsv();
+}
+function exportFixedCsv() {
+  const months = fixedMonthRange();
+  const rows = [];
+  months.forEach(m => fixedActive(m).forEach(f =>
+    rows.push([m, f.name, f.category, f.amount, isPaid(m, f.id) ? 'paid' : 'open'])));
+  const totals = months.map(m => [m, 'TOTAL', '', fixedTotal(m), '']);
+  download('fixed-costs.csv', toCsv(['Month','Item','Category','Amount','Paid'], rows.concat(totals)));
+}
+
+/* ============================================================
+   SYNC — GitHub Contents API against a private repo
+   ============================================================ */
+let sync = Object.assign({ repo:'', token:'', lastSha:null }, JSON.parse(localStorage.getItem(LS_SYNC) || '{}'));
+let status = sync.repo ? 'idle' : 'off';
+let busy = false, pushTimer = null;
+
+function saveSync() { localStorage.setItem(LS_SYNC, JSON.stringify(sync)); }
+
+const b64enc = str => { const b = new TextEncoder().encode(str); let s = ''; b.forEach(c => s += String.fromCharCode(c)); return btoa(s); };
+const b64dec = b64 => { const bin = atob(String(b64).replace(/\s/g, '')); const a = Uint8Array.from(bin, c => c.charCodeAt(0)); return new TextDecoder().decode(a); };
+
+function gh(path, opts = {}) {
+  return fetch('https://api.github.com' + path, Object.assign({ cache:'no-store' }, opts, {
+    headers: Object.assign({
+      'Authorization': 'Bearer ' + sync.token,
+      'Accept': 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28'
+    }, opts.headers || {})
+  }));
+}
+
+function statusText() {
+  return { off:'Sync off', idle:'Synced', synced:'Synced', syncing:'Syncing…', saving:'Saving…', offline:'Offline', error:'Sync error' }[status] || status;
+}
+function paintStatus() {
+  const chip = $('#syncChip');
+  chip.className = 'chip' + (status === 'synced' || status === 'idle' ? ' ok' : (status === 'syncing' || status === 'saving') ? ' busy' : (status === 'error' || status === 'offline') ? ' bad' : '');
+  $('#syncText').textContent = dirty && status !== 'saving' && sync.repo ? 'Unsaved' : statusText();
+}
+function setStatus(s) { status = s; paintStatus(); }
+
+function userBusy() {
+  if (dlg.open) return true;
+  const a = document.activeElement;
+  return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+}
+
+function schedulePush() {
+  if (!sync.repo) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => syncRound('change'), 1500);
+}
+
+async function getRemote() {
+  const r = await gh('/repos/' + sync.repo + '/contents/data.json');
+  if (r.status === 404) return { sha:null, data:null };
+  if (!r.ok) throw new Error('GET data.json → ' + r.status);
+  const j = await r.json();
+  let data = null;
+  try { data = JSON.parse(b64dec(j.content)); } catch (e) { throw new Error('data.json is not valid JSON'); }
+  return { sha:j.sha, data };
+}
+
+async function putRemote(sha) {
+  for (let i = 0; i < 4; i++) {
+    const body = { message: 'Update data · ' + new Date().toISOString(), content: b64enc(JSON.stringify(state)) };
+    if (sha) body.sha = sha;
+    const r = await gh('/repos/' + sync.repo + '/contents/data.json', { method:'PUT', body: JSON.stringify(body) });
+    if (r.ok) { const j = await r.json(); sync.lastSha = j.content.sha; saveSync(); dirty = false; return; }
+    if (r.status === 409 || r.status === 422) {
+      const cur = await getRemote(); sha = cur.sha;
+      await new Promise(res => setTimeout(res, 300 * (i + 1)));
+      continue;
+    }
+    throw new Error('PUT data.json → ' + r.status);
+  }
+  throw new Error('Could not write: the repository kept changing');
+}
+
+function adopt(data, sha) {
+  state = migrate(data); saveLocal();
+  sync.lastSha = sha; saveSync(); dirty = false;
+  render();
+}
+function stash(obj) { try { localStorage.setItem(LS_STASH, JSON.stringify(obj)); } catch (e) {} }
+
+async function syncRound(reason) {
+  if (!sync.repo || !sync.token || busy) return;
+  if (!navigator.onLine) { setStatus('offline'); return; }
+  if (reason !== 'manual' && userBusy()) { schedulePush(); return; }
+  busy = true; setStatus(dirty ? 'saving' : 'syncing');
+  try {
+    const { sha, data } = await getRemote();
+    const remoteChanged = sha !== sync.lastSha;
+    if (data === null) {
+      await putRemote(null);
+    } else if (remoteChanged && dirty) {
+      const lt = state.updatedAt || '', rt = data.updatedAt || '';
+      if (lt >= rt) { stash(data); await putRemote(sha); }
+      else { stash(state); adopt(data, sha); }
+    } else if (remoteChanged) {
+      adopt(data, sha);
+    } else if (dirty) {
+      await putRemote(sha);
+    } else {
+      sync.lastSha = sha; saveSync();
+    }
+    setStatus('synced');
+  } catch (e) {
+    console.error(e);
+    setStatus(navigator.onLine ? 'error' : 'offline');
+    if (reason === 'manual') alert('Sync failed:\n' + e.message);
+  } finally {
+    busy = false;
+    paintStatus();
+  }
+}
+
+async function connect(repo, token) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { alert('Enter the repository as owner/repo, e.g. yourname/money-data'); return; }
+  if (!token) { alert('Paste your fine-grained token.'); return; }
+  const prev = { ...sync };
+  sync = { repo, token, lastSha:null };
+  setStatus('syncing');
+  try {
+    const r = await gh('/repos/' + repo);
+    if (r.status === 404) throw new Error('Repository not found, or the token has no access to it.');
+    if (!r.ok) throw new Error('Could not read the repository (' + r.status + ').');
+    const meta = await r.json();
+    if (!meta.private) throw new Error('That repository is PUBLIC. Use a private repository for your data.');
+    if (meta.permissions && meta.permissions.push === false) throw new Error('The token has no write access (needs Contents: read and write).');
+
+    const { sha, data } = await getRemote();
+    const hasData = data && (['fixed','expenses','income','invoices'].some(k => Array.isArray(data[k]) && data[k].length));
+    const localEmpty = !['fixed','expenses','income','invoices'].some(k => state[k].length);
+
+    if (hasData && !localEmpty) {
+      saveSync();
+      closeSheet();
+      return askFirstConnect(data, sha);
+    }
+    if (hasData) { adopt(data, sha); }
+    else { dirty = true; await putRemote(sha); }
+    saveSync(); setStatus('synced'); closeSheet(); render();
+    alert('Connected to ' + repo + '.');
+  } catch (e) {
+    sync = prev; saveSync(); setStatus(sync.repo ? 'error' : 'off');
+    alert('Could not connect:\n' + e.message);
+  }
+}
+
+function askFirstConnect(data, sha) {
+  openSheet(`
+    <h3>This device already has data</h3>
+    <div class="sm muted" style="margin-top:6px">The repository also contains data. Choose once:</div>
+    <div class="btnrow" style="flex-direction:column;margin-top:14px">
+      <button class="btn pri block" id="useRepo">Use the repository's data on this device<br><span class="xs" style="font-weight:400;opacity:.85">Last change ${data.updatedAt ? new Date(data.updatedAt).toLocaleString('en-GB') : 'unknown'}</span></button>
+      <button class="btn block" id="useLocal">Replace the repository with this device's data<br><span class="xs faint" style="font-weight:400">Last change ${new Date(state.updatedAt).toLocaleString('en-GB')}</span></button>
+    </div>`);
+  $('#useRepo').onclick  = () => { stash(state); adopt(data, sha); setStatus('synced'); closeSheet(); };
+  $('#useLocal').onclick = async () => { stash(data); dirty = true; try { await putRemote(sha); setStatus('synced'); } catch (e) { setStatus('error'); alert(e.message); } closeSheet(); render(); };
+}
+
+/* triggers */
+window.addEventListener('online',  () => syncRound('online'));
+window.addEventListener('offline', () => setStatus('offline'));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncRound('visible'); });
+setInterval(() => syncRound('interval'), 60000);
+
+/* ============================================================
+   EVENTS
+   ============================================================ */
+$$('nav button').forEach(b => b.onclick = () => { view = b.dataset.v; window.scrollTo(0, 0); render(); });
+$('#btnSettings').onclick = sheetSettings;
+$('#syncChip').onclick = () => sync.repo ? syncRound('manual') : sheetSettings();
+
+$('#fab').onclick = () => {
+  if (view === 'fixed')    sheetFixed(null);
+  if (view === 'expenses') sheetExpense(null);
+  if (view === 'income')   sheetIncome(null);
+  if (view === 'invoices') sheetInvoice(null);
+};
+
+$('#view').addEventListener('click', ev => {
+  const t = ev.target.closest('[data-nav],[data-paid],[data-editfixed],[data-editexp],[data-editinc],[data-editinv],[data-invpaid],[data-unit],[data-inv],[data-go]');
+  if (!t) return;
+
+  if (t.dataset.nav) {
+    const d = Number(t.dataset.d);
+    if (t.dataset.nav === 'ov') ovMonth = clampM(addMonths(ovMonth, d));
+    if (t.dataset.nav === 'fx') fxMonth = clampM(addMonths(fxMonth, d));
+    if (t.dataset.nav === 'in') inMonth = clampM(addMonths(inMonth, d));
+    if (t.dataset.nav === 'pd') periodShift(d);
+    return render();
+  }
+  if (t.dataset.go) {
+    view = t.dataset.go;
+    if (t.dataset.unit) { period.unit = t.dataset.unit; period.anchor = clampD(isoToday()); }
+    window.scrollTo(0, 0);
+    return render();
+  }
+  if (t.dataset.unit && view === 'expenses') { period.unit = t.dataset.unit; period.anchor = clampD(isoToday()); return render(); }
+  if (t.dataset.inv) { invFilter = t.dataset.inv; return render(); }
+  if (t.dataset.paid) {
+    const m = fxMonth, id = t.dataset.paid;
+    state.fixedPaid[m] = state.fixedPaid[m] || {};
+    if (state.fixedPaid[m][id]) delete state.fixedPaid[m][id]; else state.fixedPaid[m][id] = true;
+    touch(); return render();
+  }
+  if (t.dataset.invpaid) {
+    const i = state.invoices.find(x => x.id === t.dataset.invpaid);
+    i.status = i.status === 'received' ? 'outstanding' : 'received';
+    touch(); return render();
+  }
+  if (t.dataset.editfixed) return sheetFixed(t.dataset.editfixed);
+  if (t.dataset.editexp)   return sheetExpense(t.dataset.editexp);
+  if (t.dataset.editinc)   return sheetIncome(t.dataset.editinc);
+  if (t.dataset.editinv)   return sheetInvoice(t.dataset.editinv);
+});
+
+$('#view').addEventListener('change', ev => {
+  if (ev.target.id === 'fCat') { expFilter.category = ev.target.value; render(); }
+  if (ev.target.id === 'fMet') { expFilter.method = ev.target.value; render(); }
+});
+
+document.addEventListener('click', ev => {
+  if (ev.target.id === 'btnHistory') sheetHistory();
+  if (ev.target.id === 'btnCopyPaid') {
+    if (!confirm('Remove all ✓ marks in ' + monthLabel(fxMonth) + '?')) return;
+    delete state.fixedPaid[fxMonth]; touch(); render();
+  }
+});
+
+/* ---------- go ---------- */
+render();
+if (sync.repo) syncRound('start');
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
