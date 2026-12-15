@@ -2,7 +2,7 @@
    Network-first for the app itself, so a new index.html is picked up as soon
    as you are online. The cached copy is only a fallback when offline.
    api.github.com is never cached. */
-const CACHE = 'money-shell-v2';
+const CACHE = 'money-shell-v3';
 const SHELL = ['./', './index.html', './manifest.webmanifest',
                './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 

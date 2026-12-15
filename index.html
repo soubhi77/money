@@ -243,11 +243,33 @@ const DEFAULT_STATE = {
   income: [],          // {id,date,amount,project,client,invoiceNo,vat,note}
   invoices: [],        // {id,date,amount,invoiceNo,client,status,location,note}
   categories: {
-    fixed:   ['Rent','Health insurance','Insurance','Subscription','Installment','Utilities','Phone & internet','Other'],
-    expense: ['Materials','Equipment','Travel','Studio','Food','Personal','Software','Fees','Health','Other']
+    /* Business: named like the lines of Anlage EÜR (Betriebsausgaben).
+       Check them against your own form; you can edit the list in Settings. */
+    business: [
+      'Waren, Rohstoffe, Hilfsstoffe (Material)',
+      'Bezogene Fremdleistungen',
+      'Löhne und Gehälter (eigenes Personal)',
+      'Miete / Pacht Geschäftsräume (Atelier)',
+      'Fahrzeugkosten',
+      'Reisekosten',
+      'Telefon / Internet',
+      'Porto / Büromaterial',
+      'Software / Abos (sonstige)',
+      'Fortbildung',
+      'Werbekosten',
+      'Beiträge / Gebühren',
+      'Versicherungen (betrieblich)',
+      'Rechts- / Steuerberatung, Buchführung',
+      'Geringwertige Wirtschaftsgüter (GWG)',
+      'Abschreibung (AfA) Anlagegüter',
+      'Bewirtung',
+      'Arbeitszimmer',
+      'Sonstige Betriebsausgaben'
+    ],
+    private: ['Rent','Health insurance','Insurance','Food','Transport','Health','Leisure','Clothing','Phone & internet','Subscriptions','Other']
   },
   methods: ['Cash','Card','PayPal','Bank transfer','Other'],
-  settings: { appName:'Money', theme:'system', startMonth:'2027-01' }
+  settings: { appName:'Money', theme:'system', startMonth:'2027-01', balanceFrom:'' }
 };
 
 function migrate(s) {
@@ -256,14 +278,20 @@ function migrate(s) {
     for (const k of ['fixed','expenses','income','invoices']) if (Array.isArray(s[k])) out[k] = s[k];
     if (s.fixedPaid && typeof s.fixedPaid === 'object') out.fixedPaid = s.fixedPaid;
     if (s.categories) {
-      if (Array.isArray(s.categories.fixed))   out.categories.fixed   = s.categories.fixed;
-      if (Array.isArray(s.categories.expense)) out.categories.expense = s.categories.expense;
+      if (Array.isArray(s.categories.business)) out.categories.business = s.categories.business;
+      if (Array.isArray(s.categories.private))  out.categories.private  = s.categories.private;
     }
     if (Array.isArray(s.methods)) out.methods = s.methods;
     if (s.settings && typeof s.settings === 'object') Object.assign(out.settings, s.settings);
     if (s.updatedAt) out.updatedAt = s.updatedAt;
   }
   out.fixed.forEach(f => { if (!f.createdMonth) f.createdMonth = f.start || thisMonth(); });
+  /* data from before Business/Private and income types existed */
+  const OLD_BIZ = ['Materials','Equipment','Travel','Studio','Software','Fees'];
+  const kindOf = x => x.kind === 'business' || x.kind === 'private' ? x.kind : (OLD_BIZ.includes(x.category) ? 'business' : 'private');
+  out.fixed.forEach(x => { x.kind = kindOf(x); });
+  out.expenses.forEach(x => { x.kind = kindOf(x); });
+  out.income.forEach(x => { if (!['project','honorar','private'].includes(x.type)) x.type = 'project'; });
   out.version = 1;
   return out;
 }
@@ -291,6 +319,40 @@ const expensesIn = (a, b) => state.expenses.filter(e => inRange(e.date, a, b));
 const incomeIn   = (a, b) => state.income.filter(e => inRange(e.date, a, b));
 const vatPart    = e => (e.vat ? num(e.amount) - num(e.amount) / (1 + e.vat / 100) : 0);
 
+const INCOME_TYPES = [['project','Project'],['honorar','Honorar'],['private','Private']];
+const typeLabel = t => (INCOME_TYPES.find(x => x[0] === t) || INCOME_TYPES[0])[1];
+const kindLabel = k => k === 'business' ? 'Business' : 'Private';
+const catsFor   = k => state.categories[k === 'business' ? 'business' : 'private'];
+let lastKind = 'business', lastType = 'project';
+
+function optList(arr, sel) { return arr.map(c => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join(''); }
+function catOptions(kind, sel) {
+  const list = catsFor(kind).slice();
+  if (sel && !list.includes(sel)) list.unshift(sel);   // keep a category that was removed from the list
+  return optList(list, sel);
+}
+
+/* Balance = everything that came in, minus the fixed costs you ticked as paid,
+   minus the other expenses, counted from one month on. It runs on from month
+   to month until you move the start with "Balance counts from" in Settings. */
+function balFrom() {
+  const b = state.settings.balanceFrom;
+  return clampM(b && /^\d{4}-\d{2}$/.test(b) ? b : START());
+}
+function balanceAt(m) {
+  const f = balFrom();
+  if (m < f) return { income:0, paidFixed:0, varx:0, bal:0, unpaidBefore:0 };
+  const a = f + '-01', b = monthEnd(m);
+  const income = sum(incomeIn(a, b), x => x.amount);
+  const varx   = sum(expensesIn(a, b), x => x.amount);
+  let paidFixed = 0, unpaidBefore = 0;
+  for (let k = f; k <= m; k = addMonths(k, 1)) {
+    paidFixed += fixedPaidTotal(k);
+    if (k < m) unpaidBefore += fixedTotal(k) - fixedPaidTotal(k);
+  }
+  return { income, paidFixed, varx, bal: income - paidFixed - varx, unpaidBefore };
+}
+
 function fixedMonthRange() {
   if (!state.fixed.length) return [clampM(thisMonth())];
   let min = '9999-99', max = clampM(thisMonth());
@@ -302,7 +364,10 @@ function fixedMonthRange() {
     // show one month past an installment's end, so the drop is visible
     if (f.end) { const after = addMonths(f.end, 1); if (after > max) max = after < cap ? after : cap; }
   });
-  Object.keys(state.fixedPaid).forEach(k => { if (k < min) min = k; });
+  Object.keys(state.fixedPaid).forEach(k => {      // any month you ticked, past or ahead
+    if (k < min) min = k;
+    if (k > max && k <= cap) max = k;
+  });
   if (min < START()) min = START();
   if (min > max) min = max;
   const out = [];
@@ -322,7 +387,8 @@ let ovMonth = clampM(thisMonth());
 let fxMonth = clampM(thisMonth());
 let inMonth = clampM(thisMonth());
 let period = { unit:'month', anchor: clampD(isoToday()) };
-let expFilter = { category:'', method:'' };
+let expFilter = { kind:'', category:'', method:'' };
+let incFilter = '';
 let invFilter = 'all';
 
 function periodRange() {
@@ -387,47 +453,53 @@ function monthNav(id, label) {
 
 /* ---------- overview ---------- */
 function viewOverview() {
-  const m = ovMonth, pm = addMonths(m, -1);
+  const m = ovMonth, f = balFrom();
   const a = m + '-01', b = monthEnd(a);
-  const inc = sum(incomeIn(a, b), x => x.amount);
-  const fix = fixedTotal(m);
-  const varx = sum(expensesIn(a, b), x => x.amount);
-  const left = inc - fix - varx;
 
-  const pa = pm + '-01', pb = monthEnd(pa);
-  const pinc = sum(incomeIn(pa, pb), x => x.amount);
-  const pleft = pinc - fixedTotal(pm) - sum(expensesIn(pa, pb), x => x.amount);
-  const delta = left - pleft;
+  const cur  = balanceAt(m);
+  const prev = m > f ? balanceAt(addMonths(m, -1)) : null;
+  const openFixed = fixedTotal(m) - fixedPaidTotal(m);
+  const afterOpen = cur.bal - openFixed;
 
-  const paid = fixedPaidTotal(m);
+  const inc   = incomeIn(a, b);
+  const work  = sum(inc.filter(x => x.type !== 'private'), x => x.amount);
+  const priv  = sum(inc.filter(x => x.type === 'private'), x => x.amount);
+  const paidF = m >= f ? fixedPaidTotal(m) : 0;
+  const varx  = sum(expensesIn(a, b), x => x.amount);
+  const net   = work + priv - paidF - varx;
+
   const items = fixedActive(m);
-  const paidCount = items.filter(f => isPaid(m, f.id)).length;
+  const paidCount = items.filter(x => isPaid(m, x.id)).length;
+  const fix = fixedTotal(m), paid = fixedPaidTotal(m);
   const pct = fix > 0 ? Math.round(paid / fix * 100) : 0;
-
   const outstanding = sum(state.invoices.filter(i => i.status === 'outstanding'), i => i.amount);
 
   const today = isoToday();
   const wk = weekStart(today);
   const todaySum = sum(expensesIn(today, today), x => x.amount);
   const weekSum  = sum(expensesIn(wk, addDays(wk, 6)), x => x.amount);
+  const sign = n => n ? '−' : '';
 
   return `
   ${monthNav('ov', monthLabel(m))}
 
   <div class="card">
-    <div class="sm muted">Left this month</div>
-    <div class="big num ${left < 0 ? 'neg' : ''}">${money(left)}</div>
+    <div class="sm muted">Available · end of ${monthShort(m)}</div>
+    <div class="big num ${cur.bal < 0 ? 'neg' : ''}">${money(cur.bal)}</div>
     <div class="xs faint" style="margin-top:4px">
-      ${monthShort(pm)}: ${money(pleft)} &nbsp;·&nbsp;
-      <span class="${delta < 0 ? 'neg' : 'pos'}">${delta >= 0 ? '+' : ''}${money(delta)}</span>
+      ${prev ? 'Carried in from earlier months: ' + money(prev.bal) : 'Counting from ' + monthShort(f)}
     </div>
+    ${openFixed > 0 ? `<div class="totrow" style="margin-top:10px"><span class="sm muted">After ${money(openFixed)} unpaid fixed costs</span><b class="num ${afterOpen < 0 ? 'neg' : ''}">${money(afterOpen)}</b></div>` : ''}
+    ${cur.unpaidBefore > 0 ? `<div class="xs" style="margin-top:6px;color:var(--warn)">Earlier months still have ${money(cur.unpaidBefore)} of fixed costs not ticked as paid.</div>` : ''}
   </div>
 
+  <h2>This month</h2>
   <div class="card">
-    <div class="totrow"><span>Income</span><b class="num pos">${money(inc)}</b></div>
-    <div class="totrow"><span>Fixed costs</span><b class="num">${fix ? '−' : ''}${money(fix)}</b></div>
-    <div class="totrow"><span>Variable expenses</span><b class="num">${varx ? '−' : ''}${money(varx)}</b></div>
-    <div class="totrow"><span><b>Left</b></span><b class="num ${left < 0 ? 'neg' : ''}">${money(left)}</b></div>
+    <div class="totrow"><span>Work income <span class="xs faint">(Project + Honorar)</span></span><b class="num pos">${money(work)}</b></div>
+    <div class="totrow"><span>Private money in</span><b class="num">${money(priv)}</b></div>
+    <div class="totrow"><span>Fixed costs paid</span><b class="num">${sign(paidF)}${money(paidF)}</b></div>
+    <div class="totrow"><span>Other expenses</span><b class="num">${sign(varx)}${money(varx)}</b></div>
+    <div class="totrow"><span><b>Change this month</b></span><b class="num ${net < 0 ? 'neg' : ''}">${net > 0 ? '+' : ''}${money(net)}</b></div>
   </div>
 
   <h2>Fixed costs paid</h2>
@@ -465,7 +537,7 @@ function viewFixed() {
       <button class="check ${isPaid(m, f.id) ? 'on' : ''}" data-paid="${f.id}" title="Mark as paid">✓</button>
       <div class="grow tap" data-editfixed="${f.id}">
         <div class="t">${esc(f.name)}</div>
-        <div class="s">${esc(f.category || '—')}${f.end ? ' · ends ' + monthShort(f.end) : ''}${f.start ? ' · from ' + monthShort(f.start) : ''}</div>
+        <div class="s">${kindLabel(f.kind)} · ${esc(f.category || '—')}${f.end ? ' · ends ' + monthShort(f.end) : ''}${f.start ? ' · from ' + monthShort(f.start) : ''}</div>
       </div>
       <div class="amt num tap" data-editfixed="${f.id}">${money(f.amount)}</div>
     </div>`).join('');
@@ -493,14 +565,15 @@ function viewFixed() {
 function viewExpenses() {
   const [a, b] = periodRange();
   let list = expensesIn(a, b);
+  if (expFilter.kind)     list = list.filter(e => e.kind === expFilter.kind);
   if (expFilter.category) list = list.filter(e => e.category === expFilter.category);
   if (expFilter.method)   list = list.filter(e => e.method === expFilter.method);
   list = list.slice().sort((x, y) => (y.date + y.id).localeCompare(x.date + x.id));
 
   const tot = sum(list, x => x.amount);
   const vat = sum(list, vatPart);
+  const biz = sum(list.filter(x => x.kind === 'business'), x => x.amount);
 
-  // group by day
   let html = '', last = '';
   for (const e of list) {
     if (e.date !== last) {
@@ -510,11 +583,11 @@ function viewExpenses() {
     }
     html += `<div class="row tap" data-editexp="${e.id}">
       <div class="grow"><div class="t">${esc(e.category || 'Expense')}${e.note ? ' · <span class="faint" style="font-weight:400">' + esc(e.note) + '</span>' : ''}</div>
-      <div class="s">${esc(e.method || '—')}${e.vat ? ' · VAT ' + e.vat + '% (' + money(vatPart(e)) + ')' : ''}</div></div>
+      <div class="s">${kindLabel(e.kind)} · ${esc(e.method || '—')}${e.vat ? ' · VAT ' + e.vat + '% (' + money(vatPart(e)) + ')' : ''}</div></div>
       <div class="amt num">${money(e.amount)}</div></div>`;
   }
 
-  const cats = state.categories.expense;
+  const cats = expFilter.kind ? catsFor(expFilter.kind) : Array.from(new Set([...catsFor('business'), ...catsFor('private')]));
   return `
   <div class="chips">
     ${['day','week','month'].map(u => `<button data-unit="${u}" class="${period.unit === u ? 'on' : ''}">${u === 'day' ? 'Today' : u === 'week' ? 'This week' : 'This month'}</button>`).join('')}
@@ -525,8 +598,12 @@ function viewExpenses() {
     <div class="sm muted">Spent · ${esc(period.unit === 'day' ? 'day' : period.unit === 'week' ? 'week (Mon–Sun)' : 'month')}</div>
     <div class="big num">${money(tot)}</div>
     <div class="xs faint" style="margin-top:4px">${list.length} entr${list.length === 1 ? 'y' : 'ies'}${vat > 0 ? ' · VAT included ' + money(vat) : ''}</div>
+    ${expFilter.kind ? '' : `<div class="xs faint" style="margin-top:2px">Business ${money(biz)} · Private ${money(tot - biz)}</div>`}
   </div>
 
+  <div class="chips" style="margin-bottom:0">
+    ${[['','All'],['business','Business'],['private','Private']].map(([k, l]) => `<button data-fkind="${k}" class="${expFilter.kind === k ? 'on' : ''}">${l}</button>`).join('')}
+  </div>
   <div class="two" style="margin:10px 0">
     <select id="fCat"><option value="">All categories</option>${cats.map(c => `<option ${expFilter.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
     <select id="fMet"><option value="">All payment types</option>${state.methods.map(c => `<option ${expFilter.method === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
@@ -540,26 +617,33 @@ function viewExpenses() {
 /* ---------- income ---------- */
 function viewIncome() {
   const m = inMonth, a = m + '-01', b = monthEnd(a);
-  const list = incomeIn(a, b).slice().sort((x, y) => (y.date + y.id).localeCompare(x.date + x.id));
+  const all = incomeIn(a, b);
+  let list = incFilter ? all.filter(x => x.type === incFilter) : all;
+  list = list.slice().sort((x, y) => (y.date + y.id).localeCompare(x.date + x.id));
   const tot = sum(list, x => x.amount);
   const vat = sum(list, vatPart);
-  const year = state.income.filter(x => x.date.slice(0, 4) === m.slice(0, 4));
+  const byType = t => sum(all.filter(x => x.type === t), x => x.amount);
+  const year = state.income.filter(x => x.date.slice(0, 4) === m.slice(0, 4) && (!incFilter || x.type === incFilter));
 
   const rows = list.map(i => `
     <div class="row tap" data-editinc="${i.id}">
       <div class="grow">
-        <div class="t">${esc(i.project || 'Income')}</div>
-        <div class="s">${dayLabel(i.date)}${i.client ? ' · ' + esc(i.client) : ''}${i.invoiceNo ? ' · #' + esc(i.invoiceNo) : ''}</div>
+        <div class="t">${esc(i.project || typeLabel(i.type))}</div>
+        <div class="s">${typeLabel(i.type)} · ${dayLabel(i.date)}${i.client ? ' · ' + esc(i.client) : ''}${i.invoiceNo ? ' · #' + esc(i.invoiceNo) : ''}</div>
       </div>
-      <div class="amt num pos">${money(i.amount)}</div>
+      <div class="amt num ${i.type === 'private' ? '' : 'pos'}">${money(i.amount)}</div>
     </div>`).join('');
 
   return `
   ${monthNav('in', monthLabel(m))}
   <div class="card">
-    <div class="sm muted">Income received</div>
+    <div class="sm muted">Money received${incFilter ? ' · ' + typeLabel(incFilter) : ''}</div>
     <div class="big num pos">${money(tot)}</div>
     <div class="xs faint" style="margin-top:4px">${list.length} entr${list.length === 1 ? 'y' : 'ies'}${vat > 0 ? ' · VAT included ' + money(vat) : ''} · ${m.slice(0, 4)} total ${money(sum(year, x => x.amount))}</div>
+    ${incFilter ? '' : `<div class="xs faint" style="margin-top:2px">Project ${money(byType('project'))} · Honorar ${money(byType('honorar'))} · Private ${money(byType('private'))}</div>`}
+  </div>
+  <div class="chips">
+    ${[['','All'],...INCOME_TYPES].map(([k, l]) => `<button data-itype="${k}" class="${incFilter === k ? 'on' : ''}">${l}</button>`).join('')}
   </div>
   <div class="card pad0">${rows || '<div class="empty">No income recorded in this month.</div>'}</div>
   <div style="height:22px"></div>
@@ -605,21 +689,33 @@ function openSheet(html) { dlgBody.innerHTML = html; if (!dlg.open) dlg.showModa
 function closeSheet() { if (dlg.open) dlg.close(); }
 dlg.addEventListener('click', e => { if (e.target === dlg) closeSheet(); });
 
-const optList = (arr, sel) => arr.map(c => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
 const vatSel = v => `<select name="vat"><option value="0" ${!v ? 'selected' : ''}>No VAT</option><option value="7" ${v == 7 ? 'selected' : ''}>7 %</option><option value="19" ${v == 19 ? 'selected' : ''}>19 %</option></select>`;
+
+/* --- shared: Business/Private + category --- */
+function kindCatFields(kind, cat) {
+  return `<div class="two">
+    <label class="f"><span>Type</span><select name="kind" id="kindSel">
+      <option value="business" ${kind === 'business' ? 'selected' : ''}>Business</option>
+      <option value="private"  ${kind === 'private'  ? 'selected' : ''}>Private</option>
+    </select></label>
+    <label class="f"><span>Category</span><select name="category" id="catSel">${catOptions(kind, cat)}</select></label>
+  </div>`;
+}
+function bindKind() {
+  const k = $('#kindSel'), c = $('#catSel');
+  if (k && c) k.onchange = () => { c.innerHTML = catOptions(k.value, ''); };
+}
 
 /* --- fixed cost --- */
 function sheetFixed(id) {
-  const f = state.fixed.find(x => x.id === id) || { amount:'', category:state.categories.fixed[0] };
+  const f = state.fixed.find(x => x.id === id) || { amount:'', kind:lastKind, category:catsFor(lastKind)[0] };
   openSheet(`
     <h3>${id ? 'Edit fixed cost' : 'New fixed cost'}</h3>
     <div class="sm faint">Rent, insurance, subscriptions, installments…</div>
     <form id="frm">
       <label class="f"><span>Name</span><input name="name" value="${esc(f.name || '')}" required placeholder="Rent"></label>
-      <div class="two">
-        <label class="f"><span>Amount per month (€)</span><input name="amount" inputmode="decimal" value="${f.amount || ''}" required placeholder="800"></label>
-        <label class="f"><span>Category</span><select name="category">${optList(state.categories.fixed, f.category)}</select></label>
-      </div>
+      <label class="f"><span>Amount per month (€)</span><input name="amount" inputmode="decimal" value="${f.amount || ''}" required placeholder="800"></label>
+      ${kindCatFields(f.kind, f.category)}
       <div class="two">
         <label class="f"><span>Starts (optional)</span><input type="month" name="start" value="${f.start || ''}"></label>
         <label class="f"><span>Ends (optional)</span><input type="month" name="end" value="${f.end || ''}"></label>
@@ -633,6 +729,7 @@ function sheetFixed(id) {
       </div>
     </form>`);
 
+  bindKind();
   $('#cancel').onclick = closeSheet;
   if (id) $('#del').onclick = () => {
     if (!confirm('Delete "' + f.name + '" from every month?\n\nTo keep the history instead, set an end month.')) return;
@@ -645,7 +742,8 @@ function sheetFixed(id) {
     ev.preventDefault();
     const d = Object.fromEntries(new FormData(ev.target));
     const amount = num(d.amount);
-    const patch = { name:d.name.trim(), amount, category:d.category, note:d.note.trim(), start:d.start || null, end:d.end || null };
+    lastKind = d.kind;
+    const patch = { name:d.name.trim(), amount, kind:d.kind, category:d.category, note:d.note.trim(), start:d.start || null, end:d.end || null };
 
     if (!id) {
       state.fixed.push({ id:uid(), createdMonth: patch.start || fxMonth, ...patch });
@@ -687,7 +785,8 @@ function askAmountChange(f, patch) {
 
 /* --- expense --- */
 function sheetExpense(id) {
-  const e = state.expenses.find(x => x.id === id) || { date: periodRange()[0] > isoToday() || periodRange()[1] < isoToday() ? periodRange()[0] : isoToday(), category: state.categories.expense[0], method: state.methods[0], vat: 0 };
+  const [pa, pb] = periodRange();
+  const e = state.expenses.find(x => x.id === id) || { date: (pa > isoToday() || pb < isoToday()) ? pa : isoToday(), kind:lastKind, category:catsFor(lastKind)[0], method: state.methods[0], vat: 0 };
   openSheet(`
     <h3>${id ? 'Edit expense' : 'New expense'}</h3>
     <form id="frm">
@@ -695,11 +794,11 @@ function sheetExpense(id) {
         <label class="f"><span>Amount (€)</span><input name="amount" inputmode="decimal" value="${e.amount || ''}" required placeholder="24,90" autofocus></label>
         <label class="f"><span>Date</span><input type="date" name="date" value="${e.date}" required></label>
       </div>
+      ${kindCatFields(e.kind, e.category)}
       <div class="two">
-        <label class="f"><span>Category</span><select name="category">${optList(state.categories.expense, e.category)}</select></label>
         <label class="f"><span>Paid with</span><select name="method">${optList(state.methods, e.method)}</select></label>
+        <label class="f"><span>VAT on the receipt</span>${vatSel(e.vat)}</label>
       </div>
-      <label class="f"><span>VAT on the receipt (optional)</span>${vatSel(e.vat)}</label>
       <label class="f"><span>Note (optional)</span><input name="note" value="${esc(e.note || '')}" placeholder="Canvas, art shop"></label>
       <div class="acts">
         ${id ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}
@@ -707,12 +806,14 @@ function sheetExpense(id) {
         <button class="btn pri">Save</button>
       </div>
     </form>`);
+  bindKind();
   $('#cancel').onclick = closeSheet;
   if (id) $('#del').onclick = () => { state.expenses = state.expenses.filter(x => x.id !== id); touch(); closeSheet(); render(); };
   $('#frm').onsubmit = ev => {
     ev.preventDefault();
     const d = Object.fromEntries(new FormData(ev.target));
-    const rec = { date:d.date, amount:num(d.amount), category:d.category, method:d.method, vat:Number(d.vat) || 0, note:d.note.trim() };
+    lastKind = d.kind;
+    const rec = { date:d.date, amount:num(d.amount), kind:d.kind, category:d.category, method:d.method, vat:Number(d.vat) || 0, note:d.note.trim() };
     if (id) Object.assign(e, rec); else state.expenses.push({ id:uid(), ...rec });
     touch(); closeSheet(); render();
   };
@@ -720,16 +821,21 @@ function sheetExpense(id) {
 
 /* --- income --- */
 function sheetIncome(id) {
-  const i = state.income.find(x => x.id === id) || { date: isoToday(), vat: 0 };
+  const mA = inMonth + '-01', mB = monthEnd(mA), tdy = isoToday();
+  const i = state.income.find(x => x.id === id) || { date: (tdy >= mA && tdy <= mB) ? tdy : mA, vat: 0, type: lastType };
   openSheet(`
     <h3>${id ? 'Edit income' : 'New income'}</h3>
     <div class="sm faint">Money that actually arrived in your account.</div>
     <form id="frm">
+      <label class="f"><span>Type</span><select name="type">
+        ${INCOME_TYPES.map(([k, l]) => `<option value="${k}" ${i.type === k ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></label>
+      <div class="hint">Project = your freelance work · Honorar = a fixed job or salary · Private = your own money, a loan, a gift.</div>
       <div class="two">
         <label class="f"><span>Amount (€)</span><input name="amount" inputmode="decimal" value="${i.amount || ''}" required autofocus></label>
         <label class="f"><span>Date received</span><input type="date" name="date" value="${i.date}" required></label>
       </div>
-      <label class="f"><span>Project</span><input name="project" value="${esc(i.project || '')}" placeholder="Mural, Kunstverein"></label>
+      <label class="f"><span>Project / description</span><input name="project" value="${esc(i.project || '')}" placeholder="Mural, Kunstverein, loan from a friend"></label>
       <div class="two">
         <label class="f"><span>Client</span><input name="client" value="${esc(i.client || '')}"></label>
         <label class="f"><span>Invoice no.</span><input name="invoiceNo" value="${esc(i.invoiceNo || '')}" placeholder="2027-004"></label>
@@ -747,7 +853,8 @@ function sheetIncome(id) {
   $('#frm').onsubmit = ev => {
     ev.preventDefault();
     const d = Object.fromEntries(new FormData(ev.target));
-    const rec = { date:d.date, amount:num(d.amount), project:d.project.trim(), client:d.client.trim(), invoiceNo:d.invoiceNo.trim(), vat:Number(d.vat) || 0, note:d.note.trim() };
+    lastType = d.type;
+    const rec = { date:d.date, amount:num(d.amount), type:d.type, project:d.project.trim(), client:d.client.trim(), invoiceNo:d.invoiceNo.trim(), vat:Number(d.vat) || 0, note:d.note.trim() };
     if (id) Object.assign(i, rec); else state.income.push({ id:uid(), ...rec });
     touch(); closeSheet(); render();
   };
@@ -842,11 +949,15 @@ function sheetSettings() {
     </div>
     <label class="f"><span>Start month</span><input type="month" id="startMonth" value="${esc(state.settings.startMonth || '2027-01')}"></label>
     <div class="hint">The app never shows months before this one, so your first month is a whole month.</div>
-    <button class="btn pri block" id="saveLook" style="margin-top:12px">Save name &amp; start month</button>
+    <label class="f"><span>Balance counts from</span><input type="month" id="balFrom" value="${esc(balFrom())}"></label>
+    <div class="hint">The "Available" amount on Overview adds up everything from this month on and carries over month after month. To start fresh, move it to the current month. Nothing is deleted.</div>
+    <button class="btn" type="button" id="balReset" style="margin-top:8px">Start balance fresh from this month</button>
+    <button class="btn pri block" id="saveLook" style="margin-top:12px">Save name, start month &amp; balance</button>
 
     <h2>Export</h2>
     <div class="btnrow">
-      <button class="btn" data-csv="expenses">Expenses CSV</button>
+      <button class="btn" data-csv="allexp">All expenses CSV</button>
+      <button class="btn" data-csv="expenses">Other expenses CSV</button>
       <button class="btn" data-csv="income">Income CSV</button>
       <button class="btn" data-csv="invoices">Invoices CSV</button>
       <button class="btn" data-csv="fixed">Fixed costs CSV</button>
@@ -858,8 +969,8 @@ function sheetSettings() {
     <input type="file" id="file" accept="application/json" hidden>
 
     <h2>Categories</h2>
-    <label class="f"><span>Fixed cost categories (one per line)</span><textarea id="catFixed">${esc(state.categories.fixed.join('\n'))}</textarea></label>
-    <label class="f"><span>Expense categories (one per line)</span><textarea id="catExp">${esc(state.categories.expense.join('\n'))}</textarea></label>
+    <label class="f"><span>Business categories (one per line, named like your EÜR)</span><textarea id="catBiz" style="min-height:140px">${esc(state.categories.business.join('\n'))}</textarea></label>
+    <label class="f"><span>Private categories (one per line)</span><textarea id="catPriv">${esc(state.categories.private.join('\n'))}</textarea></label>
     <label class="f"><span>Payment types (one per line)</span><textarea id="catMet">${esc(state.methods.join('\n'))}</textarea></label>
     <button class="btn pri block" id="saveCats" style="margin-top:12px">Save lists</button>
 
@@ -891,6 +1002,8 @@ function sheetSettings() {
     const n = $('#appName').value.trim();
     const sm = $('#startMonth').value;
     state.settings.appName = n || 'Money';
+    const bf = $('#balFrom').value;
+    state.settings.balanceFrom = /^\d{4}-\d{2}$/.test(bf) ? bf : '';
     if (/^\d{4}-\d{2}$/.test(sm)) {
       state.settings.startMonth = sm;
       ovMonth = clampM(ovMonth); fxMonth = clampM(fxMonth); inMonth = clampM(inMonth);
@@ -898,6 +1011,7 @@ function sheetSettings() {
     }
     touch(); closeSheet(); render();
   };
+  $('#balReset').onclick = () => { $('#balFrom').value = clampM(thisMonth()); };
   $$('[data-csv]').forEach(b => b.onclick = () => exportCsv(b.dataset.csv));
   $('#expJson').onclick = () => download('money-backup-' + isoToday() + '.json', JSON.stringify(state, null, 2), 'application/json');
   $('#impJson').onclick = () => $('#file').click();
@@ -911,8 +1025,8 @@ function sheetSettings() {
   };
   $('#saveCats').onclick = () => {
     const parse = v => v.split('\n').map(x => x.trim()).filter(Boolean);
-    state.categories.fixed   = parse($('#catFixed').value);
-    state.categories.expense = parse($('#catExp').value);
+    state.categories.business = parse($('#catBiz').value);
+    state.categories.private  = parse($('#catPriv').value);
     state.methods            = parse($('#catMet').value);
     touch(); closeSheet(); render();
   };
@@ -934,16 +1048,27 @@ const net = e => e.vat ? num(e.amount) / (1 + e.vat / 100) : num(e.amount);
 
 function exportCsv(kind) {
   if (kind === 'expenses') {
-    download('expenses.csv', toCsv(
-      ['Date','Month','Category','Paid with','Gross','VAT %','VAT','Net','Note'],
+    download('other-expenses.csv', toCsv(
+      ['Date','Month','Type','Category','Paid with','Gross','VAT %','VAT','Net','Note'],
       state.expenses.slice().sort((a, b) => a.date.localeCompare(b.date)).map(e =>
-        [e.date, monthOf(e.date), e.category, e.method, e.amount, e.vat || 0, vatPart(e).toFixed(2), net(e).toFixed(2), e.note])));
+        [e.date, monthOf(e.date), kindLabel(e.kind), e.category, e.method, e.amount, e.vat || 0, vatPart(e).toFixed(2), net(e).toFixed(2), e.note])));
+  }
+  if (kind === 'allexp') {
+    /* every expense of the year in one list: the other expenses plus every fixed
+       cost you ticked as paid (dated the 1st of its month, no VAT split) */
+    const rows = state.expenses.map(e =>
+      [e.date, monthOf(e.date), 'Expense', kindLabel(e.kind), e.category, e.method, e.amount, e.vat || 0, vatPart(e).toFixed(2), net(e).toFixed(2), e.note]);
+    fixedMonthRange().forEach(m => fixedActive(m).filter(f => isPaid(m, f.id)).forEach(f =>
+      rows.push([m + '-01', m, 'Fixed', kindLabel(f.kind), f.category, '', f.amount, '', '', '', f.name])));
+    rows.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    download('all-expenses.csv', toCsv(
+      ['Date','Month','Source','Type','Category','Paid with','Gross','VAT %','VAT','Net','Note'], rows));
   }
   if (kind === 'income') {
     download('income.csv', toCsv(
-      ['Date','Month','Project','Client','Invoice no','Gross','VAT %','VAT','Net','Note'],
+      ['Date','Month','Type','Project','Client','Invoice no','Gross','VAT %','VAT','Net','Note'],
       state.income.slice().sort((a, b) => a.date.localeCompare(b.date)).map(i =>
-        [i.date, monthOf(i.date), i.project, i.client, i.invoiceNo, i.amount, i.vat || 0, vatPart(i).toFixed(2), net(i).toFixed(2), i.note])));
+        [i.date, monthOf(i.date), typeLabel(i.type), i.project, i.client, i.invoiceNo, i.amount, i.vat || 0, vatPart(i).toFixed(2), net(i).toFixed(2), i.note])));
   }
   if (kind === 'invoices') {
     download('invoices.csv', toCsv(
@@ -957,9 +1082,9 @@ function exportFixedCsv() {
   const months = fixedMonthRange();
   const rows = [];
   months.forEach(m => fixedActive(m).forEach(f =>
-    rows.push([m, f.name, f.category, f.amount, isPaid(m, f.id) ? 'paid' : 'open'])));
-  const totals = months.map(m => [m, 'TOTAL', '', fixedTotal(m), '']);
-  download('fixed-costs.csv', toCsv(['Month','Item','Category','Amount','Paid'], rows.concat(totals)));
+    rows.push([m, f.name, kindLabel(f.kind), f.category, f.amount, isPaid(m, f.id) ? 'paid' : 'open'])));
+  const totals = months.map(m => [m, 'TOTAL', '', '', fixedTotal(m), '']);
+  download('fixed-costs.csv', toCsv(['Month','Item','Type','Category','Amount','Paid'], rows.concat(totals)));
 }
 
 /* ============================================================
@@ -1137,8 +1262,11 @@ $('#fab').onclick = () => {
 };
 
 $('#view').addEventListener('click', ev => {
-  const t = ev.target.closest('[data-nav],[data-paid],[data-editfixed],[data-editexp],[data-editinc],[data-editinv],[data-invpaid],[data-unit],[data-inv],[data-go]');
+  const t = ev.target.closest('[data-nav],[data-paid],[data-editfixed],[data-editexp],[data-editinc],[data-editinv],[data-invpaid],[data-unit],[data-inv],[data-go],[data-fkind],[data-itype]');
   if (!t) return;
+
+  if ('fkind' in t.dataset) { expFilter.kind = t.dataset.fkind; expFilter.category = ''; return render(); }
+  if ('itype' in t.dataset) { incFilter = t.dataset.itype; return render(); }
 
   if (t.dataset.nav) {
     const d = Number(t.dataset.d);
