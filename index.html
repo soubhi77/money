@@ -72,7 +72,7 @@
   nav{
     position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--card);
     border-top:1px solid var(--line);padding-bottom:var(--safe-b);
-    display:grid;grid-template-columns:repeat(5,1fr);
+    display:grid;grid-template-columns:repeat(6,1fr);
   }
   nav button{
     background:none;border:0;padding:8px 2px 9px;color:var(--faint);font-size:10.5px;font-weight:600;
@@ -195,6 +195,7 @@
   <button data-v="expenses"><span class="ic">▾</span>Expenses</button>
   <button data-v="income"><span class="ic">▴</span>Income</button>
   <button data-v="invoices"><span class="ic">✉</span>Invoices</button>
+  <button data-v="trip"><span class="ic">✈︎</span>Trip</button>
 </nav>
 
 <dialog id="dlg"><div class="sheet" id="dlgBody"></div></dialog>
@@ -242,6 +243,7 @@ const DEFAULT_STATE = {
   expenses: [],        // {id,date,amount,category,method,vat,note}
   income: [],          // {id,date,amount,project,client,invoiceNo,vat,note}
   invoices: [],        // {id,date,amount,invoiceNo,client,status,location,note}
+  trips: [],           // {id,name,start,end,budget,currency,currencies:[{code,symbol,rate}],entries:[{id,date,amount,currency,category,note}],exportedExpenseId}
   categories: {
     /* Business: named like the lines of Anlage EÜR (Betriebsausgaben).
        Check them against your own form; you can edit the list in Settings. */
@@ -292,6 +294,12 @@ function migrate(s) {
   out.fixed.forEach(x => { x.kind = kindOf(x); });
   out.expenses.forEach(x => { x.kind = kindOf(x); });
   out.income.forEach(x => { if (!['project','honorar','private'].includes(x.type)) x.type = 'project'; });
+  out.trips = (s && Array.isArray(s.trips)) ? s.trips : [];
+  out.trips.forEach(t => {
+    if (!Array.isArray(t.entries)) t.entries = [];
+    if (!Array.isArray(t.currencies) || !t.currencies.length) t.currencies = [{ code: t.currency || 'EUR', symbol: '€', rate: 1 }];
+    if (!t.currency) t.currency = t.currencies[0].code;
+  });
   out.version = 1;
   return out;
 }
@@ -413,7 +421,7 @@ function periodShift(n) {
 /* ============================================================
    RENDER
    ============================================================ */
-const TITLES = { overview:'Overview', fixed:'Fixed costs', expenses:'Expenses', income:'Income', invoices:'Invoices' };
+const TITLES = { overview:'Overview', fixed:'Fixed costs', expenses:'Expenses', income:'Income', invoices:'Invoices', trip:'Trip' };
 
 const appName = () => (state.settings && state.settings.appName) || 'Money';
 const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -440,6 +448,7 @@ function render() {
   if (view === 'expenses') el.innerHTML = viewExpenses();
   if (view === 'income')   el.innerHTML = viewIncome();
   if (view === 'invoices') el.innerHTML = viewInvoices();
+  if (view === 'trip')     el.innerHTML = viewTrip();
   paintStatus();
 }
 
@@ -518,6 +527,8 @@ function viewOverview() {
     <div class="row tap" data-go="expenses" data-unit="week"><div class="grow"><div class="t">This week</div><div class="s">Mon – Sun</div></div><div class="amt num">${money(weekSum)}</div></div>
     <div class="row tap" data-go="expenses" data-unit="month"><div class="grow"><div class="t">This month</div><div class="s">${monthShort(thisMonth())}</div></div><div class="amt num">${money(sum(expensesIn(monthStart(today), monthEnd(today)), x => x.amount))}</div></div>
   </div>`}
+
+  ${tripOverviewHtml()}
 
   ${outstanding > 0 ? `<h2>Open invoices</h2>
   <div class="card pad0">
@@ -898,6 +909,384 @@ function sheetInvoice(id) {
   };
 }
 
+/* ============================================================
+   TRIP — a travel budget of its own. Its entries never touch
+   Overview's balance, Expenses or Fixed costs. When the trip is
+   over, one total can be added to Expenses.
+   ============================================================ */
+const CUR_PRESETS = [
+  { code:'EUR', symbol:'€' },
+  { code:'USD', symbol:'$' },
+  { code:'EGP', symbol:'E£' },
+  { code:'SYP', symbol:'S£' }
+];
+const TRIP_CATS = ['Food','Transport','Hotel','Tours','Shopping','Gifts','Other'];
+let tripId = null;
+const lastTripCur = {};
+
+const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000);
+function curOf(t, code) { return (t.currencies || []).find(c => c.code === code) || { code, symbol: code, rate: 1 }; }
+function fmtCur(n, c) {
+  const v = Number(n) || 0, big = Math.abs(v) >= 10000;
+  return v.toLocaleString('de-DE', { minimumFractionDigits: big ? 0 : 2, maximumFractionDigits: big ? 0 : 2 }) + '\u00a0' + c.symbol;
+}
+/* the currency the trip's numbers are shown in (chosen with the chips on the Trip tab) */
+const dispCur = t => curOf(t, t.show && t.currencies.some(c => c.code === t.show) ? t.show : t.currency);
+const toBase   = (t, amount, code) => num(amount) / (curOf(t, code).rate || 1);
+const fromBase = (t, amount, code) => num(amount) * (curOf(t, code).rate || 1);
+
+function tripStats(t) {
+  const base = curOf(t, t.currency), budget = num(t.budget), today = isoToday();
+  const spent = sum(t.entries, e => toBase(t, e.amount, e.currency));
+  const remaining = budget - spent;
+  const total = daysBetween(t.start, t.end) + 1;
+  const started = today >= t.start, over = today > t.end;
+  const daysLeft = over ? 0 : daysBetween(started ? today : t.start, t.end) + 1;
+  const todaySpent = sum(t.entries.filter(e => e.date === today), e => toBase(t, e.amount, e.currency));
+  /* today's allowance is fixed at the start of the day: what was left this morning ÷ days left */
+  const allowance = daysLeft > 0 ? (remaining + (started ? todaySpent : 0)) / daysLeft : 0;
+  const pct = budget > 0 ? Math.min(100, Math.round(spent / budget * 100)) : 0;
+  return { base, budget, spent, remaining, total, started, over, daysLeft, todaySpent, allowance, leftToday: allowance - todaySpent, pct };
+}
+
+function currentTrip() {
+  if (!state.trips.length) return null;
+  let t = state.trips.find(x => x.id === tripId);
+  if (!t) {
+    const today = isoToday();
+    t = state.trips.find(x => today >= x.start && today <= x.end)
+     || state.trips.slice().sort((a, b) => b.start.localeCompare(a.start))[0];
+    tripId = t.id;
+  }
+  return t;
+}
+
+function tripOverviewHtml() {
+  const open = state.trips.filter(x => isoToday() <= x.end);
+  if (!open.length) return '';
+  return `<h2>Trip</h2><div class="card pad0">${open.map(x => {
+    const s = tripStats(x), dc = dispCur(x), dv = v => fromBase(x, v, dc.code);
+    return `<div class="row tap" data-go="trip" data-trip="${x.id}"><div class="grow"><div class="t">${esc(x.name)}</div>
+      <div class="s">${s.started ? s.daysLeft + ' day(s) left · today ' + fmtCur(dv(s.leftToday), dc) + ' left' : 'Starts ' + dayLabel(x.start)}</div></div>
+      <div class="amt num ${s.remaining < 0 ? 'neg' : ''}">${fmtCur(dv(s.remaining), dc)}</div></div>`;
+  }).join('')}</div>`;
+}
+
+/* ---------- trip view ---------- */
+function viewTrip() {
+  const t = currentTrip();
+  if (!t) return `
+    <div class="card" style="margin-top:16px">
+      <div class="empty" style="padding:16px 6px 20px">
+        <b style="color:var(--text);font-size:16px">No trip yet</b><br><br>
+        Give a trip its own budget, in any currency.<br>
+        What you spend there stays out of all your other numbers.
+      </div>
+      <button class="btn pri block" id="newTrip">Create a trip</button>
+    </div>`;
+
+  const s = tripStats(t), dc = dispCur(t), dv = x => fromBase(t, x, dc.code);
+  const others = t.currencies.filter(c => c.code !== dc.code);
+  const exp = t.exportedExpenseId && state.expenses.find(e => e.id === t.exportedExpenseId);
+
+  const list = t.entries.slice().sort((x, y) => (y.date + y.id).localeCompare(x.date + x.id));
+  let html = '', last = '';
+  for (const e of list) {
+    if (e.date !== last) {
+      last = e.date;
+      const dt = sum(list.filter(x => x.date === e.date), x => toBase(t, x.amount, x.currency));
+      html += `<div class="row" style="background:var(--bg-2)"><div class="grow xs" style="font-weight:700;color:var(--muted)">${dayLabel(e.date)}</div><div class="xs num" style="font-weight:700;color:var(--muted)">${fmtCur(dv(dt), dc)}</div></div>`;
+    }
+    const c = curOf(t, e.currency);
+    html += `<div class="row tap" data-edittrip="${e.id}">
+      <div class="grow"><div class="t">${esc(e.category)}${e.note ? ' · <span class="faint" style="font-weight:400">' + esc(e.note) + '</span>' : ''}</div>
+      <div class="s">${e.currency !== dc.code ? 'Paid ' + fmtCur(e.amount, c) : 'Paid in ' + esc(c.code)}</div></div>
+      <div class="amt num">${fmtCur(dv(toBase(t, e.amount, e.currency)), dc)}</div></div>`;
+  }
+
+  let dayInfo;
+  if (!s.started) {
+    dayInfo = `<div class="totrow" style="padding-top:0"><span>Starts in</span><b>${daysBetween(isoToday(), t.start)} day(s)</b></div>
+      <div class="totrow"><span>Per day</span><b class="num">${fmtCur(dv(s.allowance), dc)}</b></div>`;
+  } else if (!s.over) {
+    dayInfo = `<div class="totrow" style="padding-top:0"><span>Allowed today <span class="xs faint">(${s.daysLeft} day${s.daysLeft === 1 ? '' : 's'} left)</span></span><b class="num ${s.allowance < 0 ? 'neg' : ''}">${fmtCur(dv(s.allowance), dc)}</b></div>
+      <div class="totrow"><span>Spent today</span><b class="num">${fmtCur(dv(s.todaySpent), dc)}</b></div>
+      <div class="totrow"><span><b>Left for today</b></span><b class="num ${s.leftToday < 0 ? 'neg' : 'pos'}">${fmtCur(dv(s.leftToday), dc)}</b></div>`;
+  } else {
+    dayInfo = `<div class="totrow" style="padding-top:0"><span>Trip finished</span><b class="num">${s.total} days</b></div>
+      <div class="totrow"><span>Average per day</span><b class="num">${fmtCur(dv(s.spent / Math.max(1, s.total)), dc)}</b></div>`;
+  }
+
+  return `
+  ${state.trips.length > 1 ? `<div class="chips">${state.trips.map(x => `<button data-trip="${x.id}" class="${x.id === t.id ? 'on' : ''}">${esc(x.name)}</button>`).join('')}</div>` : ''}
+
+  ${t.currencies.length > 1 ? `<div class="xs faint" style="margin:12px 2px 0">Show amounts in</div>
+  <div class="chips" style="margin-top:6px">${t.currencies.map(c => `<button data-tripcur="${esc(c.code)}" class="${c.code === dc.code ? 'on' : ''}">${esc(c.symbol)} ${esc(c.code)}</button>`).join('')}</div>` : ''}
+
+  <div class="card">
+    <div class="xs faint">${esc(t.name)} · ${dayLabel(t.start)} – ${dayLabel(t.end)} · ${s.total} days</div>
+    <div class="sm muted" style="margin-top:8px">${s.remaining < 0 ? 'Over budget by' : 'Left to spend'}</div>
+    <div class="big num ${s.remaining < 0 ? 'neg' : ''}">${fmtCur(dv(s.remaining < 0 ? -s.remaining : s.remaining), dc)}</div>
+    ${others.length ? `<div class="xs faint" style="margin-top:2px">≈ ${others.map(c => fmtCur(fromBase(t, s.remaining, c.code), c)).join(' · ')}</div>` : ''}
+    <div class="bar"><i style="width:${s.pct}%;${s.remaining < 0 ? 'background:var(--neg)' : ''}"></i></div>
+    <div class="xs faint" style="margin-top:6px">Spent ${fmtCur(dv(s.spent), dc)} of ${fmtCur(dv(s.budget), dc)}</div>
+  </div>
+
+  <div class="card">${dayInfo}</div>
+
+  <div class="btnrow" style="margin:12px 0 4px">
+    <button class="btn" id="tripEdit">Budget &amp; rates</button>
+    <button class="btn" id="tripToExp">${exp ? 'Update total in Expenses' : 'Add total to Expenses'}</button>
+    <button class="btn" id="tripCsv">CSV</button>
+    <button class="btn" id="newTrip">New trip</button>
+  </div>
+  <div class="xs faint" style="margin:4px 2px 0">${exp
+    ? 'In Expenses: ' + money(exp.amount) + ' on ' + dayLabel(exp.date) + '.'
+    : 'Not counted anywhere else until you add the total to Expenses.'}</div>
+
+  <h2>Spending</h2>
+  <div class="card pad0">${html || '<div class="empty">Nothing spent yet. Tap + to add.</div>'}</div>
+  <div style="height:84px"></div>
+  `;
+}
+
+/* ---------- trip settings ---------- */
+const rateText = r => r ? String(+(+r).toPrecision(6)).replace('.', ',') : '';
+function curRowsHtml(d) {
+  const base = curOf(d, d.currency);
+  return d.currencies.map(c => c.code === d.currency
+    ? `<div class="row" style="padding:9px 0"><div class="grow"><div class="t">${esc(c.code)} <span class="faint">${esc(c.symbol)}</span></div><div class="s">Budget currency</div></div></div>`
+    : `<div class="row" style="padding:9px 0;gap:8px">
+        <div style="flex:0 0 auto;font-weight:600;font-size:14px">1 ${esc(base.symbol)} =</div>
+        <input data-rate="${esc(c.code)}" inputmode="decimal" value="${rateText(c.rate)}" data-shown="${rateText(c.rate)}" placeholder="rate" style="flex:1;min-width:0">
+        <input data-sym="${esc(c.code)}" value="${esc(c.symbol)}" title="Symbol for ${esc(c.code)}" style="width:62px;text-align:center">
+        <button type="button" class="iconbtn" data-rmcur="${esc(c.code)}" title="Remove ${esc(c.code)}">✕</button>
+      </div>`).join('');
+}
+function curAddHtml(d) {
+  return CUR_PRESETS.filter(p => !d.currencies.some(c => c.code === p.code))
+    .map(p => `<button type="button" class="btn" data-addcur="${p.code}">+ ${p.code} ${p.symbol}</button>`).join('')
+    + `<button type="button" class="btn" id="addOther">+ Other</button>`;
+}
+
+function sheetTrip(id) {
+  const t = state.trips.find(x => x.id === id);
+  const d = t ? JSON.parse(JSON.stringify(t))
+              : { name:'', start: isoToday(), end: addDays(isoToday(), 7), currency:'EUR', budget:'', currencies:[{ code:'EUR', symbol:'€', rate:1 }], entries:[] };
+  openSheet(`
+    <h3>${t ? 'Budget &amp; rates' : 'New trip'}</h3>
+    <div class="sm faint">Spending on a trip stays out of Overview, Expenses and Fixed costs.</div>
+    <form id="frm">
+      <label class="f"><span>Trip name</span><input name="name" value="${esc(d.name)}" required placeholder="Egypt"></label>
+      <div class="two">
+        <label class="f"><span>From</span><input type="date" name="start" value="${d.start}" required></label>
+        <label class="f"><span>To</span><input type="date" name="end" value="${d.end}" required></label>
+      </div>
+      <div class="two">
+        <label class="f"><span>Budget</span><input name="budget" id="tBudget" inputmode="decimal" value="${d.budget ? String(d.budget).replace('.', ',') : ''}" required placeholder="800"></label>
+        <label class="f"><span>Budget currency</span><select id="tBase"></select></label>
+      </div>
+
+      <h2 style="margin-top:20px">Currencies &amp; exchange rates</h2>
+      <div id="curRows"></div>
+      <div class="hint">Type the rate you really get (card, exchange office) and change it whenever you change money. The second box is the symbol shown in the app.</div>
+      <div class="btnrow" id="curAdd" style="margin-top:10px"></div>
+      <div id="customCur" hidden style="margin-top:10px">
+        <div class="two">
+          <label class="f" style="margin:0"><span>Code</span><input id="cCode" maxlength="6" placeholder="TRY" autocapitalize="characters" autocorrect="off" spellcheck="false"></label>
+          <label class="f" style="margin:0"><span>Symbol</span><input id="cSym" maxlength="6" placeholder="₺"></label>
+        </div>
+        <button type="button" class="btn block" id="addCustom" style="margin-top:8px">Add currency</button>
+      </div>
+
+      <div class="acts">
+        ${t ? '<button type="button" class="btn danger" id="delTrip">Delete</button>' : ''}
+        <button type="button" class="btn" id="cancel">Cancel</button>
+        <button class="btn pri">Save</button>
+      </div>
+    </form>`);
+
+  const readRows = () => {
+    /* only take a rate from the box when it was edited, so rounding for display never changes it */
+    $$('[data-rate]', dlgBody).forEach(i => { const c = d.currencies.find(x => x.code === i.dataset.rate); if (c && i.value !== i.dataset.shown) c.rate = num(i.value); });
+    $$('[data-sym]',  dlgBody).forEach(i => { const c = d.currencies.find(x => x.code === i.dataset.sym);  if (c) c.symbol = i.value.trim() || c.code; });
+  };
+  const refresh = () => {
+    $('#curRows').innerHTML = curRowsHtml(d);
+    $('#curAdd').innerHTML  = curAddHtml(d);
+    $('#tBase').innerHTML   = d.currencies.map(c => `<option value="${esc(c.code)}" ${c.code === d.currency ? 'selected' : ''}>${esc(c.code)} ${esc(c.symbol)}</option>`).join('');
+  };
+  const addCur = (code, symbol) => { readRows(); d.currencies.push({ code, symbol, rate: 0 }); refresh(); const i = $(`[data-rate="${code}"]`, dlgBody); if (i) i.focus(); };
+  refresh();
+
+  $('#tBase').onchange = ev => {
+    readRows();
+    const nb = ev.target.value, r = curOf(d, nb).rate;
+    if (!(r > 0)) { alert('Enter the rate for ' + nb + ' first.'); ev.target.value = d.currency; return; }
+    d.currencies.forEach(c => { c.rate = c.rate > 0 ? +(c.rate / r).toPrecision(10) : 0; });
+    const bud = $('#tBudget'); if (num(bud.value)) bud.value = String(Math.round(num(bud.value) * r * 100) / 100).replace('.', ',');
+    d.currency = nb; refresh();
+  };
+
+  $('#frm').onclick = ev => {
+    const a = ev.target.closest('[data-addcur],[data-rmcur],#addOther,#addCustom');
+    if (!a) return;
+    if (a.dataset.addcur) { const p = CUR_PRESETS.find(x => x.code === a.dataset.addcur); addCur(p.code, p.symbol); }
+    else if (a.dataset.rmcur) {
+      const code = a.dataset.rmcur;
+      if (d.entries.some(e => e.currency === code)) { alert('Some entries are in ' + code + '. Change or delete them first.'); return; }
+      readRows(); d.currencies = d.currencies.filter(c => c.code !== code); refresh();
+    }
+    else if (a.id === 'addOther') { $('#customCur').hidden = false; $('#cCode').focus(); }
+    else if (a.id === 'addCustom') {
+      const code = $('#cCode').value.trim().toUpperCase(), sym = $('#cSym').value.trim();
+      if (!/^[A-Z]{2,6}$/.test(code)) { alert('Use 2–6 letters for the code, e.g. TRY, AED, GBP.'); return; }
+      if (d.currencies.some(c => c.code === code)) { alert(code + ' is already in the list.'); return; }
+      addCur(code, sym || code);
+      $('#cCode').value = ''; $('#cSym').value = ''; $('#customCur').hidden = true;
+    }
+  };
+
+  $('#cancel').onclick = closeSheet;
+  if (t) $('#delTrip').onclick = () => {
+    if (!confirm('Delete the trip "' + t.name + '" and its ' + t.entries.length + ' entries?\n\nA total you already added to Expenses stays there.')) return;
+    state.trips = state.trips.filter(x => x.id !== t.id); tripId = null;
+    touch(); closeSheet(); render();
+  };
+
+  $('#frm').onsubmit = ev => {
+    ev.preventDefault();
+    readRows();
+    const f = Object.fromEntries(new FormData(ev.target));
+    const budget = num(f.budget);
+    if (f.end < f.start) { alert('The end date is before the start date.'); return; }
+    if (!(budget > 0)) { alert('Enter a budget.'); return; }
+    const bad = d.currencies.find(c => c.code !== d.currency && !(c.rate > 0));
+    if (bad) { alert('Enter the exchange rate for ' + bad.code + ', or remove it.'); return; }
+    curOf(d, d.currency).rate = 1;
+    const patch = { name: f.name.trim(), start: f.start, end: f.end, budget, currency: d.currency, currencies: d.currencies };
+    if (t) Object.assign(t, patch);
+    else { const n = { id: uid(), ...patch, entries: [], exportedExpenseId: null }; state.trips.push(n); tripId = n.id; }
+    touch(); closeSheet(); view = 'trip'; render();
+  };
+}
+
+/* ---------- trip entry ---------- */
+function sheetTripEntry(id) {
+  const t = currentTrip();
+  if (!t) return sheetTrip(null);
+  const today = isoToday();
+  const lc = lastTripCur[t.id];
+  const e = t.entries.find(x => x.id === id) || {
+    amount: '', date: (today >= t.start && today <= t.end) ? today : t.start,
+    currency: lc && t.currencies.some(c => c.code === lc) ? lc : dispCur(t).code,
+    category: TRIP_CATS[0], note: ''
+  };
+  const cats = TRIP_CATS.includes(e.category) ? TRIP_CATS : [e.category, ...TRIP_CATS];
+  openSheet(`
+    <h3>${id ? 'Edit trip expense' : 'New trip expense'}</h3>
+    <div class="sm faint">${esc(t.name)} · not counted in your other numbers</div>
+    <form id="frm">
+      <div class="two">
+        <label class="f"><span>Amount</span><input name="amount" id="tAmt" inputmode="decimal" value="${e.amount ? String(e.amount).replace('.', ',') : ''}" required autofocus placeholder="250"></label>
+        <label class="f"><span>Currency</span><select name="currency" id="tCur">${t.currencies.map(c => `<option value="${esc(c.code)}" ${c.code === e.currency ? 'selected' : ''}>${esc(c.code)} ${esc(c.symbol)}</option>`).join('')}</select></label>
+      </div>
+      <div class="hint" id="conv"></div>
+      <div class="two">
+        <label class="f"><span>Date</span><input type="date" name="date" value="${e.date}" required></label>
+        <label class="f"><span>Category</span><select name="category">${optList(cats, e.category)}</select></label>
+      </div>
+      <label class="f"><span>Note (optional)</span><input name="note" value="${esc(e.note || '')}" placeholder="Taxi to the hotel"></label>
+      <div class="acts">
+        ${id ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}
+        <button type="button" class="btn" id="cancel">Cancel</button>
+        <button class="btn pri">Save</button>
+      </div>
+    </form>`);
+  const conv = () => {
+    const c = $('#tCur').value, a = num($('#tAmt').value);
+    const targets = [t.currency, dispCur(t).code].filter((x, k, arr) => x !== c && arr.indexOf(x) === k);
+    $('#conv').textContent = (!a || !targets.length) ? '' : '≈ ' + targets.map(x => fmtCur(fromBase(t, toBase(t, a, c), x), curOf(t, x))).join(' · ');
+  };
+  $('#tCur').onchange = conv; $('#tAmt').oninput = conv; conv();
+  $('#cancel').onclick = closeSheet;
+  if (id) $('#del').onclick = () => { t.entries = t.entries.filter(x => x.id !== id); touch(); closeSheet(); render(); };
+  $('#frm').onsubmit = ev => {
+    ev.preventDefault();
+    const f = Object.fromEntries(new FormData(ev.target));
+    const rec = { date: f.date, amount: num(f.amount), currency: f.currency, category: f.category, note: f.note.trim() };
+    if (!(rec.amount > 0)) { alert('Enter an amount.'); return; }
+    lastTripCur[t.id] = f.currency;
+    if (id) Object.assign(e, rec); else t.entries.push({ id: uid(), ...rec });
+    touch(); closeSheet(); render();
+  };
+}
+
+/* ---------- trip total → Expenses ---------- */
+function sheetTripToExpenses() {
+  const t = currentTrip(); if (!t) return;
+  const s = tripStats(t);
+  const exp = t.exportedExpenseId && state.expenses.find(x => x.id === t.exportedExpenseId);
+  const eur = t.currency === 'EUR' ? s.spent : (t.currencies.some(c => c.code === 'EUR') ? fromBase(t, s.spent, 'EUR') : 0);
+  const kind = exp ? exp.kind : 'private';
+  const cat  = exp ? exp.category : (catsFor('private').includes('Leisure') ? 'Leisure' : catsFor('private')[0]);
+  openSheet(`
+    <h3>${exp ? 'Update total in Expenses' : 'Add total to Expenses'}</h3>
+    <div class="sm faint">Adds one entry to Expenses. The trip's own list stays here. Doing this again updates the same entry instead of adding a second one.</div>
+    <div class="card" style="margin-top:12px">
+      <div class="totrow" style="padding-top:0"><span>Trip total</span><b class="num">${fmtCur(s.spent, s.base)}</b></div>
+      ${t.currency !== 'EUR' && !t.currencies.some(c => c.code === 'EUR') ? '<div class="xs" style="color:var(--warn)">This trip has no EUR rate, so type the amount in euros yourself.</div>' : ''}
+    </div>
+    <form id="frm">
+      <div class="two">
+        <label class="f"><span>Amount (€)</span><input name="amount" inputmode="decimal" value="${exp ? String(exp.amount).replace('.', ',') : (eur ? (Math.round(eur * 100) / 100).toString().replace('.', ',') : '')}" required></label>
+        <label class="f"><span>Date</span><input type="date" name="date" value="${exp ? exp.date : t.end}" required></label>
+      </div>
+      ${kindCatFields(kind, cat)}
+      <label class="f"><span>Paid with</span><select name="method">${optList(state.methods, exp ? exp.method : (state.methods.includes('Card') ? 'Card' : state.methods[0]))}</select></label>
+      <label class="f"><span>Note</span><input name="note" value="${esc(exp ? exp.note : 'Trip: ' + t.name)}"></label>
+      <div class="acts">
+        ${exp ? '<button type="button" class="btn danger" id="unexp">Remove</button>' : ''}
+        <button type="button" class="btn" id="cancel">Cancel</button>
+        <button class="btn pri">${exp ? 'Update' : 'Add'}</button>
+      </div>
+    </form>`);
+  bindKind();
+  $('#cancel').onclick = closeSheet;
+  if (exp) $('#unexp').onclick = () => {
+    state.expenses = state.expenses.filter(x => x.id !== exp.id); t.exportedExpenseId = null;
+    touch(); closeSheet(); render();
+  };
+  $('#frm').onsubmit = ev => {
+    ev.preventDefault();
+    const f = Object.fromEntries(new FormData(ev.target));
+    const rec = { date: f.date, amount: num(f.amount), kind: f.kind, category: f.category, method: f.method, vat: 0, note: f.note.trim(), fromTrip: t.id };
+    if (!(rec.amount > 0)) { alert('Enter an amount.'); return; }
+    if (exp) Object.assign(exp, rec);
+    else { const n = { id: uid(), ...rec }; state.expenses.push(n); t.exportedExpenseId = n.id; }
+    touch(); closeSheet(); render();
+  };
+}
+
+function exportTripCsv() {
+  const t = currentTrip(); if (!t) return;
+  const s = tripStats(t);
+  const rows = t.entries.slice().sort((a, b) => a.date.localeCompare(b.date)).map(e =>
+    [e.date, e.category, e.amount, e.currency, +(+curOf(t, e.currency).rate).toPrecision(6), toBase(t, e.amount, e.currency).toFixed(2), e.note]);
+  rows.push(['', 'TOTAL', '', '', '', s.spent.toFixed(2), '']);
+  rows.push(['', 'BUDGET', '', '', '', s.budget.toFixed(2), '']);
+  const name = (t.name || 'trip').replace(/[^\p{L}\p{N}_-]+/gu, '-');
+  download('trip-' + name + '.csv', toCsv(['Date','Category','Amount','Currency','Rate (1 ' + t.currency + ' =)','In ' + t.currency,'Note'], rows));
+}
+
+document.addEventListener('click', ev => {
+  const id = ev.target && ev.target.id;
+  if (id === 'newTrip')   sheetTrip(null);
+  if (id === 'tripEdit')  sheetTrip(currentTrip() && currentTrip().id);
+  if (id === 'tripToExp') sheetTripToExpenses();
+  if (id === 'tripCsv')   exportTripCsv();
+});
+
 /* --- fixed monthly history --- */
 function sheetHistory() {
   const months = fixedMonthRange().slice().reverse();
@@ -1211,8 +1600,8 @@ async function connect(repo, token) {
     if (meta.permissions && meta.permissions.push === false) throw new Error('The token has no write access (needs Contents: read and write).');
 
     const { sha, data } = await getRemote();
-    const hasData = data && (['fixed','expenses','income','invoices'].some(k => Array.isArray(data[k]) && data[k].length));
-    const localEmpty = !['fixed','expenses','income','invoices'].some(k => state[k].length);
+    const hasData = data && (['fixed','expenses','income','invoices','trips'].some(k => Array.isArray(data[k]) && data[k].length));
+    const localEmpty = !['fixed','expenses','income','invoices','trips'].some(k => state[k].length);
 
     if (hasData && !localEmpty) {
       saveSync();
@@ -1259,11 +1648,16 @@ $('#fab').onclick = () => {
   if (view === 'expenses') sheetExpense(null);
   if (view === 'income')   sheetIncome(null);
   if (view === 'invoices') sheetInvoice(null);
+  if (view === 'trip')     { if (currentTrip()) sheetTripEntry(null); else sheetTrip(null); }
 };
 
 $('#view').addEventListener('click', ev => {
-  const t = ev.target.closest('[data-nav],[data-paid],[data-editfixed],[data-editexp],[data-editinc],[data-editinv],[data-invpaid],[data-unit],[data-inv],[data-go],[data-fkind],[data-itype]');
+  const t = ev.target.closest('[data-nav],[data-paid],[data-editfixed],[data-editexp],[data-editinc],[data-editinv],[data-invpaid],[data-unit],[data-inv],[data-go],[data-fkind],[data-itype],[data-trip],[data-edittrip],[data-tripcur]');
   if (!t) return;
+
+  if ('trip' in t.dataset) { tripId = t.dataset.trip; if (t.dataset.go) { view = t.dataset.go; window.scrollTo(0, 0); } return render(); }
+  if (t.dataset.edittrip) return sheetTripEntry(t.dataset.edittrip);
+  if (t.dataset.tripcur) { const tr = currentTrip(); if (tr) { tr.show = t.dataset.tripcur; lastTripCur[tr.id] = tr.show; touch(); } return render(); }
 
   if ('fkind' in t.dataset) { expFilter.kind = t.dataset.fkind; expFilter.category = ''; return render(); }
   if ('itype' in t.dataset) { incFilter = t.dataset.itype; return render(); }
